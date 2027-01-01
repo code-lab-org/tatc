@@ -25,7 +25,15 @@ from .._core.time import check_time_window, get_elapsed_time, shift_time
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import GroundStation, Point
 from ..schemas.orbit import AllOrbits
-from ._ground_passes import Ground, SolarLimits, Window, get_node_rate, select_light
+from ._ground_passes import (
+    Ground,
+    SolarLimits,
+    Window,
+    get_node_rate,
+    get_solar_elevation,
+    get_solar_elevation_below,
+    select_light,
+)
 from .transfers import (
     OrbitTransfer,
     _build_transfer,
@@ -49,6 +57,9 @@ _REFINEMENTS = 3
 
 _BISECTIONS = 25
 """The bisections of the change of the phase for the soonest flyover within a limit."""
+
+_ROUNDING_S = 1e-3
+"""The time (seconds) by which the rounding of that of a flyover may shorten it."""
 
 _SOONER = 1.0
 """The least time (seconds) by which a flyover of more delta-v is sooner."""
@@ -77,9 +88,11 @@ class _Drifts(NamedTuple):
     def get_phases(self, seconds: float) -> npt.NDArray:
         """
         Gets the greatest change of the phase (degrees) at each altitude for which
-        there is time.
+        there is time, as far from its own as there is for all nearer.
         """
-        count = int(np.searchsorted(self.durations, seconds, side="right"))
+        # (the maneuvers to lower altitudes take less time, the lower they are)
+        late = np.flatnonzero(self.durations > seconds)
+        count = int(late[0]) if len(late) > 0 else len(self.durations)
         return self.gains[:count] + self.rates[:count] * (
             seconds - self.durations[:count]
         )
@@ -96,7 +109,7 @@ class _Drifts(NamedTuple):
 
     def plan(self, problem: _Problem, phase: float, seconds: float) -> _Plan:
         """Plans the change of the phase (degrees) that takes a time (or all of it)."""
-        phases = self.get_phases(seconds)
+        phases = self.get_phases(seconds + _ROUNDING_S)
         axis = float(np.interp(phase, phases, self.axes[: len(phases)]))
         for _ in range(_REFINEMENTS):
             plan = self._plan_at(problem, phase, axis)
@@ -264,7 +277,12 @@ def _find_passes(
         passes = [min(options, key=lambda item: item.delta_v)]
     if limit is None:
         return passes
-    passes = [item for item in passes if item.delta_v <= limit]
+
+    def is_within(delta_v: float) -> bool:
+        """Gets whether a delta-v is possible, and within the limit."""
+        return math.isfinite(delta_v) and delta_v <= limit
+
+    passes = [item for item in passes if is_within(item.delta_v)]
     if not passes:
         return []
     # the soonest: from the start of the window, if the satellite may fall behind to
@@ -272,16 +290,10 @@ def _find_passes(
     sooner = []
     drift = drifts[1]
     phase = (360 - first % 360) / (1 + motion * drift.node_ratio / turning)
-    delta_v = drift.get_delta_v(phase, float(window.seconds[0]))
-    if delta_v <= limit:
-        sooner.append(
-            _Pass(
-                float(window.seconds[0]) - phase * drift.node_ratio / turning,
-                -phase,
-                float(window.latitudes[0]),
-                delta_v,
-            )
-        )
+    seconds = float(window.seconds[0]) - phase * drift.node_ratio / turning
+    delta_v = drift.get_delta_v(phase, seconds)
+    if is_within(delta_v):
+        sooner.append(_Pass(seconds, -phase, float(window.latitudes[0]), delta_v))
     drift = drifts[0]
     scale = 1 + motion * drift.node_ratio / turning
 
@@ -295,16 +307,16 @@ def _find_passes(
     # that is within both is found between one that is and one that is not)
     within = move_ahead(0.0 if passes[0].phase == 0 else last % 360 / scale)
     beyond = move_ahead(needed / scale)
-    if beyond.delta_v <= limit:
+    if is_within(beyond.delta_v):
         within = beyond
-    elif within.delta_v <= limit:
+    elif is_within(within.delta_v):
         for _ in range(_BISECTIONS):
             middle = move_ahead((within.phase + beyond.phase) / 2)
-            if middle.delta_v <= limit:
+            if is_within(middle.delta_v):
                 within = middle
             else:
                 beyond = middle
-    if within.phase > 0 and within.delta_v <= limit:
+    if within.phase > 0 and is_within(within.delta_v):
         sooner.append(within)
     best = min(sooner, key=lambda item: item.seconds, default=None)
     if best is not None and best.seconds < passes[0].seconds - _SOONER:
@@ -403,6 +415,41 @@ def find_flyovers(
             )
             flyovers[0].time, flyovers[0].delta_v
     """
+    return search_flyovers(
+        orbit,
+        place,
+        start,
+        end,
+        swath_width=swath_width,
+        swath_offset=swath_offset,
+        delta_v=delta_v,
+        acceleration=acceleration,
+        min_altitude=min_altitude,
+        light=SolarLimits.of(sunlit, min_solar_elevation, max_solar_elevation),
+    )
+
+
+def search_flyovers(
+    orbit: AllOrbits,
+    place: Point | GroundStation,
+    start: datetime,
+    end: datetime,
+    *,
+    swath_width: float,
+    swath_offset: float,
+    delta_v: float | None,
+    acceleration: float | None,
+    min_altitude: float,
+    light: SolarLimits,
+    below: SolarLimits = SolarLimits.of(None, None, None),
+    lag: float = 0.0,
+    earliest: datetime | None = None,
+) -> list[Flyover]:
+    """
+    Finds the flyovers of `find_flyovers` from an earliest time, with limits of the
+    elevation of the sun at the place and at the point below the satellite, when the
+    instrument sees the place: a lag (seconds) before the satellite passes it.
+    """
     check_time_window(start, end)
     element = get_mean_elements(orbit, start)
     axis = float(element.get_semimajor_axis())
@@ -415,7 +462,6 @@ def find_flyovers(
     )
     if delta_v is not None and delta_v < 0:
         raise ValueError("delta_v must not be negative")
-    light = SolarLimits.of(sunlit, min_solar_elevation, max_solar_elevation)
     problem = _Problem(
         initial=axis,
         final=axis,
@@ -436,10 +482,30 @@ def find_flyovers(
         element.inclination,
         angle,
         turning,
-        0.0,
+        (
+            0.0
+            if earliest is None
+            else max(get_elapsed_time(start, earliest).total_seconds(), 0.0)
+        ),
         get_elapsed_time(start, end).total_seconds(),
     )
-    windows = select_light(windows, place, start, light)
+    windows = select_light(
+        windows,
+        lambda item: get_solar_elevation(place, start, item.seconds - lag),
+        light,
+    )
+    windows = select_light(
+        windows,
+        lambda item: get_solar_elevation_below(
+            ground,
+            element.inclination,
+            angle + turning * (item.seconds - lag),
+            item.latitudes - motion.latitude * lag,
+            start,
+            item.seconds - lag,
+        ),
+        below,
+    )
     limit = None if delta_v is None else delta_v * (1 - _SLACK)
     flyovers = []
     for window in windows:

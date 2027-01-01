@@ -8,6 +8,7 @@ over it, and where along the orbit a satellite must then be.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import NamedTuple
@@ -227,6 +228,19 @@ def get_solar_elevation(
     Gets the elevation of the sun (degrees) at a place, to within some hundredths of a
     degree, at times (seconds) from a start.
     """
+    return _get_solar_elevation(place.latitude, place.longitude, start, seconds)
+
+
+def _get_solar_elevation(
+    latitude: npt.ArrayLike,
+    longitude: npt.ArrayLike,
+    start: datetime,
+    seconds: npt.ArrayLike,
+) -> npt.NDArray:
+    """
+    Gets the elevation of the sun (degrees) at a latitude and longitude (degrees), or
+    one for each time.
+    """
     elapsed = np.asarray(seconds, dtype=float)
     days = elapsed / 86400
     count = max(int(math.ceil(np.max(days, initial=0))), 1)
@@ -234,17 +248,39 @@ def get_solar_elevation(
         np.interp(days, np.arange(count + 1), axis)
         for axis in get_sun_directions(start, count)
     ]
-    latitude = math.radians(place.latitude)
+    latitude = np.radians(latitude)
     ascension = (
-        math.radians(float(to_time(start).gmst) * 15 + place.longitude)
+        np.radians(float(to_time(start).gmst) * 15 + np.asarray(longitude))
         + EARTH_ROTATION_RATE * elapsed
     )
     return np.degrees(
         np.arcsin(
-            math.cos(latitude)
-            * (np.cos(ascension) * sun[0] + np.sin(ascension) * sun[1])
-            + math.sin(latitude) * sun[2]
+            np.cos(latitude) * (np.cos(ascension) * sun[0] + np.sin(ascension) * sun[1])
+            + np.sin(latitude) * sun[2]
         )
+    )
+
+
+def get_solar_elevation_below(
+    ground: Ground,
+    inclination: float,
+    angle: npt.ArrayLike,
+    argument: npt.ArrayLike,
+    start: datetime,
+    seconds: npt.ArrayLike,
+) -> npt.NDArray:
+    """
+    Gets the elevation of the sun (degrees) at the point below a satellite at an
+    argument of latitude (degrees), at times (seconds) from a start, by the right
+    ascension of a place from the node (degrees).
+    """
+    i, u = math.radians(inclination), np.radians(argument)
+    ahead = np.degrees(np.arctan2(math.cos(i) * np.sin(u), np.cos(u)))
+    return _get_solar_elevation(
+        np.degrees(np.arcsin(math.sin(i) * np.sin(u))),
+        ground.longitude + ahead - np.asarray(angle),
+        start,
+        seconds,
     )
 
 
@@ -285,6 +321,23 @@ class SolarLimits(NamedTuple):
             ),
         )
 
+    @classmethod
+    def of_satellite(
+        cls, sunlit: bool | None, altitude: float, margin: float
+    ) -> "SolarLimits":
+        """
+        Gets the limits at the point below a satellite at an altitude (meters) that is
+        in sunlight (`True`), in the shadow of the Earth (`False`), or either (`None`),
+        by a margin (degrees), as the satellite moves into the other within minutes.
+        """
+        edge = -math.degrees(
+            math.acos(EARTH_MEAN_RADIUS / (EARTH_MEAN_RADIUS + altitude))
+        )
+        return cls(
+            edge + margin if sunlit is True else -math.inf,
+            edge - margin if sunlit is False else math.inf,
+        )
+
     @property
     def is_any(self) -> bool:
         """Whether a place is observed at any elevation of the sun."""
@@ -298,19 +351,18 @@ class SolarLimits(NamedTuple):
 
 def select_light(
     windows: list[Window],
-    place: Point | GroundStation,
-    start: datetime,
+    get_elevation: Callable[[Window], npt.NDArray],
     limits: SolarLimits,
 ) -> list[Window]:
     """
-    Gets the parts of windows in which the sun is within limits at a place, from and to
-    the times at which it crosses them.
+    Gets the parts of windows in which the elevation of the sun (degrees), given at the
+    samples of each, is within limits, from and to the times at which it crosses them.
     """
     if limits.is_any:
         return windows
     kept = []
     for window in windows:
-        elevation = get_solar_elevation(place, start, window.seconds)
+        elevation = get_elevation(window)
         # the samples, and the times between them at which the sun crosses a limit
         times = [window.seconds]
         for limit in limits:

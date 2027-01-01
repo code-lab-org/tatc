@@ -6,11 +6,12 @@ Unit tests for tatc.sizing.flyovers.
 
 import math
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
-from tatc.constants import EARTH_FLATTENING, EARTH_MEAN_RADIUS
+from tatc.constants import EARTH_FLATTENING, EARTH_MEAN_RADIUS, de421
 from tatc.analysis import collect_observations
 from tatc.schemas import (
     CircularOrbit,
@@ -22,7 +23,8 @@ from tatc.schemas import (
     Satellite,
 )
 from tatc.sizing import OrbitError, find_flyovers, plan_transfer
-from tatc.sizing._ground_passes import get_solar_elevation
+from tatc.sizing._ground_passes import SolarLimits, get_solar_elevation
+from tatc.sizing.flyovers import _get_drifts, search_flyovers
 
 START = datetime(2026, 3, 1, tzinfo=timezone.utc)
 PLACE = Point(latitude=34.05, longitude=-118.24)
@@ -220,6 +222,37 @@ class TestFindFlyovers(unittest.TestCase):
             [item.time for item in within], sorted(item.time for item in within)
         )
 
+    def test_limit_of_transfers(self):
+        # the maneuvers of each flyover are within the limit, also those of satellites
+        # that fall behind in orbits that are retrograde
+        for inclination in (60, 130):
+            for flyover in _find(
+                _orbit(inclination=inclination), swath_width=1500e3, delta_v=400
+            ):
+                self.assertLess(flyover.get_transfer().delta_v, 400.1)
+        # no flyover takes endless delta-v
+        for flyover in _find(days=1, delta_v=math.inf):
+            self.assertTrue(math.isfinite(flyover.delta_v))
+
+    def test_soonest_transfers(self):
+        # the maneuver of a flyover as soon as there is time for it, of which the time
+        # is rounded to a microsecond less
+        flyover = next(item for item in _find() if item.phase_change > 0)
+        ahead, _ = _get_drifts(flyover._problem, flyover._lowest)
+        planned = 0
+        for seconds in ahead.durations[1:]:
+            phase = 0.5 * float(ahead.gains[-1])
+            if math.isinf(ahead.get_delta_v(phase, float(seconds))):
+                continue
+            soonest = replace(
+                flyover,
+                time=START + timedelta(seconds=math.floor(seconds * 1e6) / 1e6),
+                phase_change=phase,
+            )
+            self.assertGreater(soonest.get_transfer().delta_v, 0)
+            planned += 1
+        self.assertGreater(planned, 0)
+
     def test_limit_low_thrust(self):
         # more delta-v is never later, also if there is no time to use all of it
         orbit = _orbit(inclination=97.4, right_ascension_ascending_node=10)
@@ -301,6 +334,33 @@ class TestFindFlyovers(unittest.TestCase):
             some = elevate(_find(orbit, min_solar_elevation=10, max_solar_elevation=40))
             self.assertTrue(np.all((some > 9.4) & (some < 40.6)))
         self.assertEqual(_find(sunlit=True, max_solar_elevation=-5), [])
+
+    def test_view(self):
+        # the light is that of when an instrument sees the place, before the flyover, as
+        # is that of the satellite, and flyovers are not before the earliest
+        lag, earliest = 300.0, START + timedelta(days=2)
+        for sunlit in (True, False):
+            flyovers = search_flyovers(
+                _orbit(),
+                PLACE,
+                START,
+                START + timedelta(days=7),
+                swath_width=150e3,
+                swath_offset=0.0,
+                delta_v=None,
+                acceleration=None,
+                min_altitude=200e3,
+                light=SolarLimits.of(None, None, None),
+                below=SolarLimits.of_satellite(sunlit, 500e3, 1.0),
+                lag=lag,
+                earliest=earliest,
+            )
+            self.assertGreater(len(flyovers), 3)
+            for flyover in flyovers:
+                self.assertGreaterEqual(flyover.time, earliest)
+                seen = flyover.time - timedelta(seconds=lag)
+                track = flyover.get_transfer().orbit.get_orbit_track([seen])
+                self.assertEqual(bool(track.is_sunlit(de421)[0]), sunlit)
 
     def test_out_of_reach(self):
         self.assertEqual(_find(place=Point(latitude=80, longitude=0)), [])

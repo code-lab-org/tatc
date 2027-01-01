@@ -17,13 +17,19 @@ from shapely.geometry import box
 
 from tatc.analysis import collect_observations, compute_event_responses
 from tatc.schemas import (
+    Attitude,
+    AttitudeSchedule,
     CircularOrbit,
+    ConicalInstrument,
     GeneralPerturbationsOrbit,
     Instrument,
     Point,
     PointedInstrument,
     Satellite,
 )
+from tatc.sizing import find_flyovers
+from tatc.sizing._ground_passes import SolarLimits
+from tatc.sizing.launches import find_launches
 from tatc.tradespace import (
     LaunchOnDemand,
     ManeuverOnDemand,
@@ -420,6 +426,128 @@ class TestCompareResponses(unittest.TestCase):
         self.assertEqual(found.looks.sum(), 0)
         self.assertTrue(found.maneuvered.isna().all())
 
+    def test_min_access_time(self):
+        # flyovers near the edge of a swath, which are too short, are not planned
+        satellites = [
+            _satellite(name, node, min_access_time=timedelta(seconds=25))
+            for name, node in (("A", 0), ("B", 120))
+        ]
+        found = compare_responses(
+            self.events,
+            {
+                "maneuver": ResponseOption(satellites, maneuver=MANEUVER),
+                "launch": ResponseOption(
+                    launch=LaunchOnDemand(
+                        satellites[0].model_copy(update={"name": "New"}),
+                        CAPE,
+                        notice=LAUNCH.notice,
+                    )
+                ),
+            },
+            HORIZON,
+        ).responses.set_index("option")
+        self.assertTrue((found.loc["maneuver"].looks > 0).all())
+        self.assertEqual(found.loc["maneuver"].maneuvered.notna().sum(), 3)
+        self.assertEqual(found.loc["launch"].liftoff.notna().sum(), 3)
+
+    def test_attitude_schedule(self):
+        # the view of each attitude, and none as the satellite does not observe
+        def launch(*segments):
+            attitude = AttitudeSchedule(
+                segments=[
+                    {
+                        "start": START + timedelta(hours=hours),
+                        "attitude": Attitude(roll_angle=roll),
+                        "observing": observing,
+                    }
+                    for hours, roll, observing in segments
+                ]
+            )
+            satellite = _pointed("New").model_copy(update={"attitude": attitude})
+            return ResponseOption(
+                launch=LaunchOnDemand(
+                    satellite, CAPE, notice=LAUNCH.notice, checkout=LAUNCH.checkout
+                )
+            )
+
+        found = compare_responses(
+            self.events.iloc[:1],
+            {
+                "right": launch((0, 30, True)),
+                "left": launch((0, -30, True)),
+                # (an attitude of the first hours, before the launch, does not matter)
+                "turned": launch((0, -30, True), (6, 30, True)),
+                "silent": launch((0, 30, True), (6, 30, False), (72, 30, True)),
+            },
+            HORIZON,
+        ).responses.set_index("option")
+        self.assertTrue(found.liftoff.notna().all())
+        self.assertNotEqual(found.first_look["right"], found.first_look["left"])
+        self.assertEqual(found.first_look["turned"], found.first_look["right"])
+        self.assertGreaterEqual(found.first_look["silent"], START + timedelta(hours=72))
+
+    def test_launch_of_old_elements(self):
+        # the drag of an element set of long ago does not matter to a launch
+        element = _satellite("New").orbit.to_gp_orbit().elements[0]
+        found = []
+        for drag in (0, 1e-3):
+            orbit = GeneralPerturbationsOrbit(
+                elements=[element.model_copy(update={"bstar": drag})]
+            )
+            satellite = _pointed("New", roll_angle=20).model_copy(
+                update={"orbit": orbit}
+            )
+            launch = LaunchOnDemand(satellite, CAPE, notice=LAUNCH.notice)
+            events = self.events.assign(onset=self.events.onset + timedelta(days=900))
+            found.append(
+                compare_responses(
+                    events, {"launch": ResponseOption(launch=launch)}, HORIZON
+                ).responses
+            )
+        self.assertGreaterEqual(found[0].liftoff.notna().sum(), 2)
+        pd.testing.assert_series_equal(found[0].liftoff, found[1].liftoff)
+
+    def test_launch_into_light(self):
+        # the launch waits for its satellite to be in sunlight, or in the shadow
+        def launch(**options):
+            satellite = _satellite("New", **options)
+            return ResponseOption(
+                launch=LaunchOnDemand(
+                    satellite, CAPE, notice=LAUNCH.notice, checkout=LAUNCH.checkout
+                )
+            )
+
+        found = compare_responses(
+            self.events,
+            {
+                "any": launch(),
+                "lit": launch(req_self_sunlit=True),
+                "shaded": launch(req_self_sunlit=False),
+                # (a place in sunlight has the satellite above it in sunlight)
+                "day": launch(req_self_sunlit=True, req_target_sunlit=True),
+            },
+            HORIZON,
+        ).responses.set_index(["option", "event"])
+        slack = timedelta(minutes=2)
+        response = found.response.fillna(HORIZON)
+        self.assertTrue((response["lit"] < HORIZON).sum() >= 3)
+        self.assertTrue((response["lit"] <= response["day"] + slack).all())
+        either = np.minimum(response["lit"], response["shaded"])
+        self.assertTrue(((either - response["any"]).abs() <= slack).all())
+        # (within the day for which the launch may wait)
+        self.assertTrue(
+            (response["shaded"] <= response["any"] + timedelta(days=1) + slack).all()
+        )
+
+    def test_name_of_geometry(self):
+        options = {"maneuver": self.options["maneuver"]}
+        found = compare_responses(
+            self.events.rename_geometry("place"), options, HORIZON
+        ).responses
+        self.assertEqual(found.geometry.name, "place")
+        self.assertEqual(list(found.geometry), list(self.events.geometry))
+        self.assertEqual(list(found.looks), list(self.responses.loc["maneuver"].looks))
+
     def test_labels_of_tuples(self):
         labels = pd.MultiIndex.from_tuples([("x", 1), ("x", 2), ("y", 1), ("y", 2)])
         options = {"alone": ResponseOption(SATELLITES)}
@@ -477,3 +605,199 @@ class TestCompareResponses(unittest.TestCase):
                 {"launch": ResponseOption([_satellite("New", 77)], launch=LAUNCH)},
                 HORIZON,
             )
+
+
+def _draw_satellite(generator):
+    """A satellite of a random orbit, with a random instrument and attitude."""
+
+    def draw(low, high):
+        return float(generator.uniform(low, high))
+
+    options = {}
+    if generator.random() < 0.3:
+        options["min_access_time"] = timedelta(seconds=draw(10, 50))
+    limits = generator.integers(6)
+    if limits == 0:
+        options["req_target_sunlit"] = bool(generator.integers(2))
+    elif limits == 1:
+        options["min_target_solar_elevation"] = draw(0, 25)
+    elif limits == 2:
+        options["req_self_sunlit"] = bool(generator.integers(2))
+    kind = generator.integers(3)
+    if kind == 0:
+        instrument = Instrument(name="Any", field_of_regard=draw(20, 80), **options)
+    elif kind == 1:
+        instrument = ConicalInstrument(
+            name="Conical",
+            cone_angle=draw(20, 50),
+            along_track_field_of_view=2,
+            scan_center_azimuth=float(generator.choice([0, 60, 180])),
+            scan_half_width=draw(30, 80),
+            **options,
+        )
+    else:
+        if generator.random() < 0.5:
+            options["roll_angle_profile"] = [
+                (float(angle), draw(-30, 30)) for angle in (0, 90, 180, 270)
+            ]
+        instrument = PointedInstrument(
+            name="Pointed",
+            cross_track_field_of_view=draw(8, 40),
+            along_track_field_of_view=2,
+            pitch_angle=draw(-40, 40),
+            view_geometry=str(generator.choice(["frame", "scan"])),
+            **options,
+        )
+    attitude = None
+    if generator.random() < 0.3:
+        attitude = AttitudeSchedule(
+            segments=[
+                {
+                    "start": START + timedelta(hours=hours),
+                    "attitude": Attitude(roll_angle=draw(-30, 30)),
+                }
+                for hours in (0, draw(4, 24), draw(25, 48))
+            ]
+        )
+    return Satellite(
+        name="Random",
+        orbit=CircularOrbit(
+            mean_altitude=draw(450e3, 900e3),
+            inclination=float(generator.choice([45, 60, 75, 97.6])),
+            right_ascension_ascending_node=draw(0, 360),
+            true_anomaly=draw(0, 360),
+            epoch=START,
+        ),
+        instruments=[instrument],
+        attitude=attitude,
+    )
+
+
+class TestSoonest(unittest.TestCase):
+    """
+    Responses of random satellites to random events are no later than the soonest of a
+    search that knows nothing of where and when their instruments see: of all flyovers
+    within their fields of regard, by whether each is observed.
+    """
+
+    horizon = timedelta(days=3)
+    slack = timedelta(minutes=30)
+    """The most by which a response may be later, for a tolerance of maneuvers of a
+    quarter of an hour and the difference of a flyover from its observation."""
+
+    def _respond(self, generator, satellite, option):
+        """Gets a place and the response to an event there (the horizon for none)."""
+        place = Point(
+            latitude=float(generator.uniform(-40, 40)),
+            longitude=float(generator.uniform(-180, 180)),
+        )
+        event = gpd.GeoDataFrame(
+            {"onset": [START]},
+            geometry=[ShapelyPoint(place.longitude, place.latitude)],
+            crs="EPSG:4326",
+        )
+        found = compare_responses(event, {"option": option}, self.horizon)
+        return place, found.responses.iloc[0]
+
+    def _get_soonest(self, place, satellite, flyovers, latest):
+        """Gets the first of flyovers (orbits, times, and starts) that is observed."""
+        for orbit, time, start in flyovers:
+            if time >= latest:
+                return None
+            looks = collect_observations(
+                ShapelyPoint(place.longitude, place.latitude),
+                satellite.model_copy(update={"orbit": orbit()}),
+                max(start, time - timedelta(minutes=30)),
+                time + timedelta(minutes=30),
+            )
+            if ((looks.epoch - time).abs() <= timedelta(minutes=15)).any():
+                return time
+        return None
+
+    def _check(self, satellite, place, response, flyovers):
+        """Checks that no flyover is observed much sooner than a response."""
+        latest = START + response.response if response.looks else START + self.horizon
+        soonest = self._get_soonest(place, satellite, flyovers, latest - self.slack)
+        self.assertIsNone(soonest, f"{satellite.instruments[0]} at {place} by {latest}")
+
+    def test_maneuvers(self):
+        generator = np.random.default_rng(0)
+        maneuvered = 0
+        for case in range(20):
+            satellite = _draw_satellite(generator)
+            orbit = satellite.orbit
+            plan = ManeuverOnDemand(delta_v=40, tolerance=timedelta(minutes=15))
+            place, found = self._respond(
+                generator, satellite, ResponseOption([satellite], maneuver=plan)
+            )
+            maneuvered += found.maneuvered is not None
+            self.assertLessEqual(found.delta_v, plan.delta_v * (1 + 1e-3))
+            half = satellite.instruments[0].get_swath_width(orbit.mean_altitude) / 2
+            # (but not those at the limits of the delta-v)
+            flyovers = [
+                flyover
+                for offset in np.arange(-half + 50e3, half - 20e3, 100e3)
+                for flyover in find_flyovers(
+                    orbit,
+                    place,
+                    START,
+                    START + self.horizon,
+                    swath_width=30e3,
+                    swath_offset=float(offset),
+                    delta_v=0.9 * plan.delta_v,
+                )
+            ]
+            flyovers.sort(key=lambda flyover: flyover.time)
+            with self.subTest(case=case):
+                self._check(
+                    satellite,
+                    place,
+                    found,
+                    (
+                        (lambda item=item: item.get_transfer().orbit, item.time, START)
+                        for item in flyovers
+                    ),
+                )
+        self.assertGreater(maneuvered, 5)
+
+    def test_launches(self):
+        generator = np.random.default_rng(1)
+        launched = 0
+        for case in range(12):
+            satellite = _draw_satellite(generator)
+            plan = LaunchOnDemand(
+                satellite,
+                CAPE,
+                notice=timedelta(hours=6),
+                checkout=timedelta(hours=2),
+                inclinations=(45, 97.6),
+            )
+            place, found = self._respond(
+                generator, satellite, ResponseOption(launch=plan)
+            )
+            launched += pd.notna(found.liftoff)
+            altitude = satellite.orbit.mean_altitude
+            launches = find_launches(
+                CAPE,
+                place,
+                START + plan.notice,
+                altitude=altitude,
+                inclination=plan.inclinations,
+                swath_width=satellite.instruments[0].get_swath_width(altitude),
+                window=plan.window,
+                checkout=plan.checkout,
+                horizon=self.horizon - plan.notice,
+                light=SolarLimits.of(None, None, None),
+                repeat=timedelta(hours=3),
+            )
+            with self.subTest(case=case):
+                self._check(
+                    satellite,
+                    place,
+                    found,
+                    (
+                        (lambda item=item: item.orbit, item.flyover, item.ready)
+                        for item in launches
+                    ),
+                )
+        self.assertGreater(launched, 8)

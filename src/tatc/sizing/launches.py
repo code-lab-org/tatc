@@ -23,7 +23,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .._core.angles import wrap_degrees
-from .._core.time import check_aware, shift_time
+from .._core.time import check_aware, get_elapsed_time, shift_time
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import CircularOrbit, GroundStation, Point
 from ._ground_passes import (
@@ -32,6 +32,7 @@ from ._ground_passes import (
     find_passes,
     get_node_rate,
     get_solar_elevation,
+    get_solar_elevation_below,
 )
 from .transfers import _get_rates
 
@@ -284,6 +285,30 @@ class _Launch(NamedTuple):
     """The angle (degrees) of the place from the plane of the orbit."""
 
 
+def select_inclinations(
+    site: Point | GroundStation, inclination: float | Sequence[float]
+) -> list[float]:
+    """
+    Gets the inclinations (degrees) of those given that a launch from a site reaches
+    without a change of plane, or raises an error if there are none.
+    """
+    given = (
+        [float(inclination)]
+        if isinstance(inclination, Real)
+        else [float(value) for value in inclination]
+    )
+    latitude = _get_geocentric_latitude(site)
+    reached = [
+        value for value in given if abs(latitude) <= value <= 180 - abs(latitude)
+    ]
+    if not reached:
+        # (raises an error that gives the inclinations within reach)
+        for value in given:
+            _get_site_angles(latitude, value, True)
+        raise ValueError("give at least one inclination")
+    return reached
+
+
 def find_launches(
     site: Point | GroundStation,
     place: Point | GroundStation,
@@ -299,12 +324,19 @@ def find_launches(
     directions: Sequence[bool] = (True, False),
     ascent_lag: timedelta = timedelta(minutes=4),
     swath_offset: float = 0.0,
+    below: SolarLimits = SolarLimits.of(None, None, None),
+    lag: float = 0.0,
+    periods: Sequence[tuple[datetime, datetime]] | None = None,
+    repeat: timedelta | None = None,
 ) -> Iterator[LaunchPlan]:
     """
     Finds the launches whose satellites pass over a place, in order of the time of the
     flyover: one for each flyover of each inclination and direction, at the earliest
     liftoff for which the sun is then within limits (see `plan_launch`, which gives the
-    first).
+    first) as the instrument sees it, a lag (seconds) before the flyover, as it must be
+    at the point below the satellite, and the flyover within any of some periods. Later
+    liftoffs are also given, each later than the one before by the time to `repeat`, if
+    any.
     """
     check_aware("start", start)
     for name, value in (("window", window), ("checkout", checkout)):
@@ -314,27 +346,22 @@ def find_launches(
     checkout = max(checkout, ascent_lag)
     if horizon <= timedelta(0):
         raise ValueError("the horizon must be positive")
-    given = (
-        [float(inclination)]
-        if isinstance(inclination, Real)
-        else [float(value) for value in inclination]
-    )
-    least = abs(_get_geocentric_latitude(site))
-    reached = [value for value in given if least <= value <= 180 - least]
-    if not reached:
-        # (raises an error that gives the inclinations within reach)
-        for value in given:
-            _get_site_angles(_get_geocentric_latitude(site), value, True)
-        raise ValueError("give at least one inclination")
+    reached = select_inclinations(site, inclination)
     ground = Ground.at(place, altitude, swath_width, swath_offset)
     origin = Ground.at(site, 0.0, 1.0)
-    lag = ascent_lag.total_seconds()
+    ascent = ascent_lag.total_seconds()
     latest = horizon.total_seconds()
     waits = np.zeros(1)
-    if not light.is_any:
+    if not (light.is_any and below.is_any and periods is None and repeat is None):
         waits = np.arange(0.0, window.total_seconds() + _STEP_S / 2, _STEP_S)
-        times = np.arange(0.0, waits[-1] + latest + _STEP_S, _STEP_S)
-        elevations = get_solar_elevation(place, start, times)
+    times = np.arange(0.0, waits[-1] + latest + _STEP_S, _STEP_S)
+    elevations = get_solar_elevation(place, start, times)
+    bounds = None
+    if periods is not None:
+        bounds = [
+            [get_elapsed_time(start, time).total_seconds() for time in period]
+            for period in periods
+        ]
     found = []
     for value in reached:
         rates = _get_rates(EARTH_MEAN_RADIUS + altitude, value, 0.0)
@@ -345,21 +372,41 @@ def find_launches(
             # the argument of latitude of the site, the lag after the liftoff
             east = ground.longitude - origin.longitude + angle
             windows = ground.get_windows(
-                value, east, turning, checkout.total_seconds() - lag, latest - lag
+                value, east, turning, checkout.total_seconds() - ascent, latest - ascent
             )
             for passed in find_passes(windows, latitude, rates.latitude):
-                wait = 0.0
+                flyovers = waits + ascent + passed
+                fits = flyovers <= latest
                 if not light.is_any:
-                    lit = light.contain(
-                        np.interp(waits + lag + passed, times, elevations)
+                    fits &= light.contain(np.interp(flyovers - lag, times, elevations))
+                if not below.is_any:
+                    fits &= below.contain(
+                        get_solar_elevation_below(
+                            ground,
+                            value,
+                            east + turning * (passed - lag),
+                            latitude + rates.latitude * (passed - lag),
+                            start,
+                            flyovers - lag,
+                        )
                     )
-                    if not lit.any():
-                        continue
-                    wait = float(waits[np.argmax(lit)])
-                flyover = wait + lag + passed
-                if flyover <= latest:
-                    offset = float(ground.get_offset(value, east + turning * passed))
-                    found.append(_Launch(flyover, wait, value, ascending, offset))
+                if bounds is not None:
+                    fits &= np.any(
+                        [(flyovers >= a) & (flyovers <= b) for a, b in bounds], axis=0
+                    )
+                offset = float(ground.get_offset(value, east + turning * passed))
+                wait = -math.inf
+                while True:
+                    later = np.flatnonzero(fits & (waits >= wait))
+                    if len(later) == 0:
+                        break
+                    wait = float(waits[later[0]])
+                    found.append(
+                        _Launch(wait + ascent + passed, wait, value, ascending, offset)
+                    )
+                    if repeat is None:
+                        break
+                    wait += repeat.total_seconds()
     for item in sorted(found, key=lambda launch: launch.flyover):
         liftoff = shift_time(start, timedelta(seconds=item.wait))
         yield LaunchPlan(
