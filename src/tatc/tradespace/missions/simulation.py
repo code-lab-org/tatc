@@ -25,6 +25,7 @@ import numpy as np
 from .delays import Delay
 from .events import _TOLERANCE, Launch, _Manifest
 from .failures import _BELOW_ONE, FailureModel
+from .resupply import Stocks
 from .mission import (
     Arrival,
     Decision,
@@ -62,11 +63,12 @@ class _Slot:
 
 
 @dataclass
-class _Booking:
+class _Booking:  # pylint: disable=too-many-instance-attributes
     """
     A launch of restorations or spares, open to more until it flies: at its time,
     or in its turn if it waits (see `_Simulation._clear`), late by the time since
-    that for which it was first booked.
+    that for which it was first booked. It is of a plane, or to a parking orbit (of
+    spares for the planes of the type, see `Stocks`).
     """
 
     time: float
@@ -76,6 +78,7 @@ class _Booking:
     order: int = 0
     booked: float = 0.0
     turn: int | None = None
+    parking: int | None = None
 
 
 class _Draws:
@@ -250,7 +253,7 @@ class _Simulation:
         self.spares_since: dict[int, float] = {}
         self.ground: dict[Any, int] = {}
         # the production lines and the launches booked, after the plan's
-        late = seed is not None and model.production_delay_years != 0
+        late = seed is not None and model.delays_production
         self.manifest = _Manifest.resume(
             deployment,
             self.history.production,
@@ -292,6 +295,8 @@ class _Simulation:
         # the shifts to which the satellites of each plane are moving, by position
         self.spacing = deployment.spacing
         self.respacing: dict[int, dict[int, float]] = {}
+        # the spares ordered by reorder points, if the policy has any
+        self.stocks = None if self.policy.resupply is None else Stocks(self)
 
     # --- randomness
 
@@ -312,7 +317,8 @@ class _Simulation:
         order = self.batches.get(kind, 0)
         self.batches[kind] = order + 1
         line = list(self.deployment.development).index(kind)
-        return self.draws.delay(self.model.production_delay_years, (3, line, order))
+        delay = self.model.production_delay_of(kind)
+        return self.draws.delay(delay, (3, line, order))
 
     # --- launches that are late
 
@@ -327,7 +333,9 @@ class _Simulation:
             return True
         if key not in self.delayed:
             self.delayed.add(key)
-            later = time + self.draws.delay(self.model.launch_delay_years, (2, *key))
+            launch = item if event == "booking" else item[0]
+            delay = self.model.launch_delay_of(launch.kind)
+            later = time + self.draws.delay(delay, (2, *key))
             if later > time + _TOLERANCE:
                 self.manifest.rebook(time, later)
                 self._postpone(event, item, later)
@@ -416,6 +424,8 @@ class _Simulation:
                 self.ground.setdefault(kind, 0)
                 self._push(ready, "stock", kind, count)
         self._plan(self.deployment.launches)
+        if self.stocks is not None:
+            self.push_stocks(self.deployment.begin, "start")
         for index, stage in enumerate(self.deployment.stages):
             if self.fixed is not None:
                 if self.fixed[index] is not None:
@@ -438,6 +448,8 @@ class _Simulation:
         for plane, since in self.spares_since.items():
             if self.spares[plane] > 0:
                 self.history.parked.append((since, self.end, self.spares[plane]))
+        if self.stocks is not None:
+            self.stocks.finish()
         late = [(event, payload[0]) for _, event, payload in self.events if payload]
         for event, item in [*self.waiting, *late]:
             if event == "planned":
@@ -458,6 +470,8 @@ class _Simulation:
             vehicles.setdefault(key, []).append(launch)
         for items in vehicles.values():
             self._push(items[0].time, "planned", tuple(items))
+        if self.stocks is not None:
+            self.stocks.expect(launches)
 
     def _on_stock(self, time: float, kind: Any, count: int) -> None:
         del time
@@ -511,6 +525,7 @@ class _Simulation:
 
     def _carry(self, time: float, launch: Launch) -> None:
         """A planned launch carries satellites to their places."""
+        # pylint: disable=too-many-branches
         self.history.launches.append(launch)
         built = self.deployment.planes[launch.plane].satellites
         replaces = launch.purpose != "deployment"
@@ -545,9 +560,13 @@ class _Simulation:
                     self._push(arrival, "respace", target[0])
             else:
                 self._send(time, arrival, *target, "replacement" if replaces else None)
-        if not launch.failed and launch.plane not in self.retired:
+        if launch.plane in self.retired:
+            return
+        if not launch.failed:
             for arrival, count in spares.items():
-                self._send_spares(time, arrival, launch.plane, count)
+                self._send_spares(time, arrival, launch.plane, count, ordered=True)
+        elif spares and self.stocks is not None:
+            self.stocks.lose(time, launch.plane, sum(spares.values()))
 
     def _redirect(self, place: tuple[int, int], arrival: float) -> None:
         """The first satellite of a position of a plane retired before its launch
@@ -683,13 +702,12 @@ class _Simulation:
             # restored by a planned replacement, or of a retired plane
             slot.pending = False
             return
+        if self.stocks is not None:
+            self.stocks.request(time, plane, position)
+            return
         kind = self.deployment.planes[plane].kind
         if self.spares[plane] > 0:
-            self._park(time, plane, -1)
-            drift = self.policy.drift_years
-            if drift is None:
-                drift = self.deployment.planner.spare(plane)
-            self._push(time + drift, "activate", plane, position, "orbit")
+            self.use_spare(time, plane, position)
             if self.policy.replenish:
                 ready = self._order(time, kind, "spare", plane)
                 if ready is not None:
@@ -717,19 +735,21 @@ class _Simulation:
         if plane in self.retired:
             return  # (of a retired plane)
         if slot.up is not None:
-            self._park(time, plane, 1)  # not needed: back to waiting
+            self.store_spares(time, plane, 1)  # not needed: back to waiting
             return
         self._restore(time, plane, position, source)
 
     def _on_booking(self, time: float, booking: _Booking) -> None:
         # (open to more until it flies)
-        if self._clear(time, (1, booking.plane, booking.order), "booking", booking):
+        key = (1, self._line(booking.plane, booking.parking), booking.order)
+        if self._clear(time, key, "booking", booking):
             self._fly_booking(time, booking)
 
     def _fly_booking(self, time: float, booking: _Booking) -> bool:
         """A launch of restorations or spares flies."""
-        key = (1, booking.plane, booking.order)
-        self.open[booking.plane].remove(booking)
+        line = self._line(booking.plane, booking.parking)
+        key = (1, line, booking.order)
+        self.open[line].remove(booking)
         failed = self._launch_fails(*key)
         if failed:
             self._stand_down(time, key)
@@ -744,10 +764,18 @@ class _Simulation:
                 purpose="spare" if spare else "restoration",
                 failed=failed,
                 late=time - booking.booked,
+                parking=booking.parking,
             )
         )
         if failed:
             self._alert(time)
+        if booking.parking is not None:
+            self.stocks.arrive_parking(
+                time, booking.parking, len(booking.items), failed
+            )
+            return True
+        if failed and self.stocks is not None:
+            self.stocks.lose(time, booking.plane, len(booking.items))
         years = self._restoring_years(
             booking.plane,
             [0 if item[0] == "spare" else item[1] for item in booking.items],
@@ -757,7 +785,9 @@ class _Simulation:
                 break  # (to a retired plane)
             if item[0] == "spare":
                 if not failed:
-                    self._send_spares(time, time + transfer, booking.plane, 1)
+                    self._send_spares(
+                        time, time + transfer, booking.plane, 1, ordered=True
+                    )
                 continue
             _, position, source = item
             slot = self.slots[booking.plane, position]
@@ -917,7 +947,7 @@ class _Simulation:
         """
         slot = self.slots[plane, position]
         if arrival <= time and slot.up is not None and source != "replacement":
-            self._park(time, plane, 1)  # not needed: a spare in orbit
+            self.store_spares(time, plane, 1)  # not needed: a spare in orbit
             return
         generation = self._next_generation(slot)
         dies = time + self._life(plane, position, generation, time)
@@ -932,18 +962,77 @@ class _Simulation:
             end, "settle", plane, position, generation, dies, source, dies < arrival
         )
 
-    def _send_spares(self, time: float, arrival: float, plane: int, count: int) -> None:
-        """Launches spares to a plane, where they wait once they arrive."""
+    def _send_spares(
+        self,
+        time: float,
+        arrival: float,
+        plane: int,
+        count: int,
+        *,
+        ordered: bool = False,
+    ) -> None:
+        """Launches spares to a plane, where they wait once they arrive: those ordered
+        (or planned), or satellites that are not needed otherwise."""
         if arrival <= time:
-            self._park(time, plane, count)
+            self._on_spares(time, plane, count, ordered)
             return
         self.history.transits.append((time, min(arrival, self.end), count))
-        self._push(arrival, "spares", plane, count)
+        self._push(arrival, "spares", plane, count, ordered)
 
-    def _on_spares(self, time: float, plane: int, count: int) -> None:
+    def _on_spares(self, time: float, plane: int, count: int, ordered: bool) -> None:
         """Spares arrive in a plane (that is not retired since)."""
-        if plane not in self.retired:
-            self._park(time, plane, count)
+        if plane in self.retired:
+            return
+        if ordered and self.stocks is not None:
+            self.stocks.arrive(time, plane, count)
+        else:
+            self.store_spares(time, plane, count)
+
+    # --- spares ordered by reorder points (see `Stocks`)
+
+    def push_stocks(self, time: float, action: str, *payload: Any) -> None:
+        """Schedules an action of the stocks of spares."""
+        self._push(time, "stocks", action, *payload)
+
+    def _on_stocks(self, time: float, action: str, *payload: Any) -> None:
+        """The stocks of spares act."""
+        getattr(self.stocks, action)(time, *payload)
+
+    def failed_at(self, plane: int, position: int) -> float | None:
+        """When the satellite of a position failed, or `None` if one operates."""
+        slot = self.slots[plane, position]
+        return slot.down if slot.up is None else None
+
+    def store_spares(self, time: float, plane: int, count: int) -> None:
+        """Spares wait in a plane, or take the places that wait for them."""
+        self._park(time, plane, count)
+        if self.stocks is not None:
+            self.stocks.fill(time, plane)
+
+    def use_spare(self, time: float, plane: int, position: int) -> None:
+        """A spare of a plane starts to drift to the place of a failed satellite."""
+        self._park(time, plane, -1)
+        drift = self.policy.drift_years
+        if drift is None:
+            drift = self.deployment.planner.spare(plane)
+        self._push(time + drift, "activate", plane, position, "orbit")
+
+    def order_spares(
+        self, time: float, plane: int, count: int, parking: int | None = None
+    ) -> bool:
+        """Orders spares of a plane from the ground (or of a parking orbit for the
+        planes of its type), which share a launch, returning whether they are
+        produced (see `_order`)."""
+        kind = self.deployment.planes[plane].kind
+        ready = self._order(time, kind, "spare", plane, count, parking)
+        if ready is not None:
+            self._book(plane, kind, ready, ("spare",), count, parking)
+        return ready is not None
+
+    def _line(self, plane: int, parking: int | None) -> int:
+        """The index of the launches of restorations and spares of a plane, or to a
+        parking orbit."""
+        return plane if parking is None else len(self.deployment.planes) + parking
 
     def _on_settle(
         self,
@@ -1031,7 +1120,7 @@ class _Simulation:
         if (slot.up is not None and source != "replacement") or (
             restores and slot.down is None
         ):
-            self._park(time, plane, 1)  # not needed: a spare in orbit
+            self.store_spares(time, plane, 1)  # not needed: a spare in orbit
             return
         shift = 0.0
         if slot.up is not None:
@@ -1241,10 +1330,16 @@ class _Simulation:
             slot.down = down
 
     def _order(
-        self, time: float, kind: Any, purpose: str, plane: int | None = None
+        self,
+        time: float,
+        kind: Any,
+        purpose: str,
+        plane: int | None = None,
+        count: int = 1,
+        parking: int | None = None,
     ) -> float | None:
         """
-        Orders a satellite when it is needed, returning when it is ready, or
+        Orders satellites when they are needed, returning when they are ready, or
         `None` if it is not produced: if its launch to a plane (or, without
         one, its stocking on the ground) would not be before the end of a
         mission that is not sustained, as of planned replacements (see
@@ -1252,32 +1347,39 @@ class _Simulation:
         """
         earliest = time + self.policy.procurement_years
         if not self.deployment.schedule.sustained:
-            _, used = self.manifest.next_production(earliest, kind, 1)
+            _, used = self.manifest.next_production(earliest, kind, count)
             if plane is not None:
-                _, used = self._next_use(plane, used)
+                _, used = self._next_use(plane, used, count, parking)
             if used >= self.end:
                 return None
-        return self.manifest.produce(earliest, kind, 1, purpose)
+        return self.manifest.produce(earliest, kind, count, purpose)
 
-    def _next_use(self, plane: int, ready: float) -> tuple[float, float]:
-        """Gets the time of the launch of a plane for an item that is ready at a
-        time (see `_next_launch`), and that at which it reaches the plane."""
-        booking, slot = self._next_launch(plane, ready)
+    def _next_use(
+        self, plane: int, ready: float, count: int = 1, parking: int | None = None
+    ) -> tuple[float, float]:
+        """Gets the time of the launch of a plane (or to a parking orbit) for items
+        that are ready at a time (see `_next_launch`), and that at which they reach
+        it."""
+        booking, slot = self._next_launch(plane, ready, count, parking)
         time = slot if booking is None else self._expected(booking)
+        if parking is not None:
+            return time, time
         return time, time + self._restoring_years(plane, [0])[0]
 
-    def _next_launch(self, plane: int, ready: float) -> tuple[_Booking | None, float]:
+    def _next_launch(
+        self, plane: int, ready: float, count: int = 1, parking: int | None = None
+    ) -> tuple[_Booking | None, float]:
         """
-        Gets the launch of a plane for an item that is ready at a time: an
-        open one that has room and flies once the item is ready, but no
+        Gets the launch of a plane (or to a parking orbit) for items that are ready
+        at a time: an open one that has room and flies once they are ready, but no
         later than a new one would, or else `None`, and the time of a new one
         (at the next launch slot after waiting the batch years).
         """
         latest = self.manifest.next_slot(ready + self.policy.batch_years)
         capacity = self.manifest.capacity(plane)
-        for booking in self.open.get(plane, []):
+        for booking in self.open.get(self._line(plane, parking), []):
             time = self._expected(booking)
-            if ready <= time <= latest and len(booking.items) < capacity:
+            if ready <= time <= latest and len(booking.items) + count <= capacity:
                 return booking, latest
         return None, latest
 
@@ -1289,18 +1391,29 @@ class _Simulation:
         interval = self.deployment.schedule.launch_interval
         return self.release + (booking.turn - self.waited) * interval
 
-    def _book(self, plane: int, kind: Any, ready: float, item: tuple) -> None:
+    def _book(
+        self,
+        plane: int,
+        kind: Any,
+        ready: float,
+        item: tuple,
+        count: int = 1,
+        parking: int | None = None,
+    ) -> None:
         """
-        Books an item that is ready at a time on a launch of a plane (see
-        `_next_launch`).
+        Books an item (or several alike) that is ready at a time on a launch of a
+        plane, or to a parking orbit (see `_next_launch`).
         """
-        booking, _ = self._next_launch(plane, ready)
+        booking, _ = self._next_launch(plane, ready, count, parking)
         if booking is not None:
-            booking.items.append(item)
+            booking.items.extend([item] * count)
             return
         time = self.manifest.slot(ready + self.policy.batch_years)
-        order = self.launches_of_plane.get(plane, 0)
-        self.launches_of_plane[plane] = order + 1
-        booking = _Booking(time, plane, kind, [item], order, booked=time)
-        self.open.setdefault(plane, []).append(booking)
+        line = self._line(plane, parking)
+        order = self.launches_of_plane.get(line, 0)
+        self.launches_of_plane[line] = order + 1
+        booking = _Booking(
+            time, plane, kind, [item] * count, order, booked=time, parking=parking
+        )
+        self.open.setdefault(line, []).append(booking)
         self._push(time, "booking", booking)

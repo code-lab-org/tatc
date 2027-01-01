@@ -703,6 +703,18 @@ Trade Studies
        simulated); Fig. 6's peak saving at 0.01 failures a year and single parking orbit at 0.001 reproduced, savings
        within 6.4 points, and larger at every failure rate within the wider bounds (13.2% to 52.0%)
        (:doc:`trade_studies/ValidateSparesMultiEchelon`)
+   * - Spares policies in missions (`RestorationPolicy` with `resupply`, `SparesPolicy`, `evaluate_spares`,
+       `simulate_spares`)
+     - Han et al. (2025, 2026): 40 planes of 40 satellites at 1,200 km, with two spares launched to a plane once one
+       fails without a spare, or 92 to a parking orbit at 735 km (Tables 6 and 5); SGP4 for the drift of parking orbits
+     - In simulated missions, 0.058 satellites missing from each plane with direct launches (published: 0.0591) and
+       0.244 with the parking orbit (0.2387); 0.058 to 0.059 and 0.249 by the analytic model and `simulate_spares`, in
+       which planes fail as often when satellites are missing; costs of satellites, holding, and launches within 1.4%
+       simulated, and a saving of 53% as published with the study's cost of transfers, which TAT-C does not model; about
+       15% fewer missing if parking orbits reserve the spares ordered (TAT-C's default); parking orbits in line with
+       planes within 0.15 degrees of SGP4 over 15 years; for 96 satellites at 1,000 km, without a reference, parking
+       orbits save only if some satellites may be missing, each of which costs 0.41 to 0.44 points of coverage
+       (:doc:`trade_studies/ValidateSparesCoverage`)
    * - Late launches and launch on need (`FailureModel`, `ExponentialDelay`, `TriangularDelay`, `RecordedDelay`)
      - An exact formula of the availability of one satellite; GCAT: the 70 GPS satellites of Blocks II and III in
        orbit from 1989 to 2026, and 60 launch failures of 22 launchers since 2000; GAO (2010, GAO-10-636): the GPS

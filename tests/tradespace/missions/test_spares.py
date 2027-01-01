@@ -160,6 +160,62 @@ class TestEvaluateSpares(unittest.TestCase):
         self.assertEqual(costs.price_launch(5, 100), 50)
 
 
+class TestShortage(unittest.TestCase):
+    """The satellites missing, and policies that order only once failures wait."""
+
+    # the constellation and policies of Han et al. (2025, 2026), and the satellites
+    # missing from each plane that they give
+    DIRECT = SparesPolicy(order=2, reorder=-1)
+    INDIRECT = SparesPolicy(4, 0, 1, 735e3, 23, 2)
+
+    def _chain(self, days):
+        return configure(
+            CHAIN,
+            procurement_years=days / 365.25,
+            launch_wait_years=days / 365.25,
+            launch_capacity=92,
+        )
+
+    def test_most_spares(self):
+        self.assertEqual(self.DIRECT.most_spares, 1)
+        self.assertEqual(SparesPolicy(order=2, reorder=-3).most_spares, 0)
+        self.assertEqual(PARKING.most_spares, 7)
+
+    def test_published_direct(self):
+        chain = self._chain(10)
+        expected = evaluate_spares(chain, self.DIRECT, COSTS)
+        self.assertAlmostEqual(expected.plane_shortage / 0.0591, 1, delta=0.02)
+        self.assertAlmostEqual(expected.availability, 1 - expected.plane_shortage / 40)
+        self.assertEqual(expected.parking_outage, 0)
+        runs = simulate_spares(chain, self.DIRECT, COSTS, runs=20, years=30)
+        self.assertAlmostEqual(
+            runs.plane_shortage.mean() / expected.plane_shortage, 1, delta=0.05
+        )
+
+    def test_published_indirect(self):
+        chain = self._chain(20)
+        expected = evaluate_spares(chain, self.INDIRECT, COSTS)
+        runs = simulate_spares(chain, self.INDIRECT, COSTS, runs=10, years=50)
+        self.assertAlmostEqual(
+            runs.plane_shortage.mean() / expected.plane_shortage, 1, delta=0.05
+        )
+        self.assertAlmostEqual(
+            runs.parking_outage.mean(), expected.parking_outage, delta=0.01
+        )
+        # the study takes spares once in line with the plane, which are then missing
+        # for longer (it also has fewer failures of planes that are not full)
+        later = configure(self.INDIRECT, reserve=False)
+        runs = simulate_spares(chain, later, COSTS, runs=10, years=50)
+        self.assertAlmostEqual(runs.plane_shortage.mean() / 0.2387, 1, delta=0.08)
+        self.assertGreater(runs.plane_shortage.mean(), expected.plane_shortage)
+        with self.assertRaises(ValueError):
+            evaluate_spares(chain, later, COSTS)
+
+    def test_reorder_of_an_empty_plane(self):
+        with self.assertRaises(ValueError):
+            evaluate_spares(CHAIN, SparesPolicy(order=41, reorder=-40), COSTS)
+
+
 class TestSimulateSpares(unittest.TestCase):
     def test_agrees_with_analytic(self):
         for policy in [IN_PLANE, PARKING]:

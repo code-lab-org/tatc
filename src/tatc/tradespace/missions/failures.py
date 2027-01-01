@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -33,7 +33,10 @@ from .delays import Delay, check_delay
 from .events import _per_type, _per_type_values
 from ..nodes import Categorical
 from ..space import DesignSpace
-from ..values import Scope
+from ..values import ChoiceValues, Scope
+
+if TYPE_CHECKING:
+    from .spares import SparesPolicy
 
 _RENAMED = {
     "Exponential": "ExponentialLifetime",
@@ -361,12 +364,13 @@ class FailureModel:
     number of years or a distribution of them (see `Delay`):
 
     * `launch_delay_years`: how late each launch flies after the time for which it
-      was booked, by its launcher or its satellites.
+      was booked, by its launcher or its satellites (of every type, or of each, by
+      type, such as of a late block of satellites).
     * `stand_down_years`: how long no launch of the mission flies after one fails,
       while the failure is investigated. The launches booked meanwhile wait.
     * `production_delay_years`: how late each batch of satellites is produced that
       is ordered during the mission (restorations, spares, and the planes of
-      stages), which holds up the work after it on the line. The lateness of the
+      stages), which holds up the work after it on the line (also by type). The lateness of the
       satellites that the plan produces is that of their launches.
 
     Launches keep the least interval between them (see `DeploymentSchedule`), so that
@@ -379,34 +383,40 @@ class FailureModel:
         life (Lifetime | Mapping[Any, Lifetime] | None): The life of the
             satellites.
         launch (float): The probability that a launch fails.
-        launch_delay_years (float | Delay): The delay of each launch.
+        launch_delay_years (float | Delay | Mapping[Any, float | Delay]): The delay
+            of each launch.
         stand_down_years (float | Delay): The time without launches after one that
             fails.
-        production_delay_years (float | Delay): The delay of each batch of
-            satellites ordered during the mission.
+        production_delay_years (float | Delay | Mapping[Any, float | Delay]): The
+            delay of each batch of satellites ordered during the mission.
     """
 
     life: Lifetime | Mapping[Any, Lifetime | None] | None = None
     launch: float = 0.0
-    launch_delay_years: float | Delay = 0.0
+    launch_delay_years: float | Delay | Mapping[Any, float | Delay] = 0.0
     stand_down_years: float | Delay = 0.0
-    production_delay_years: float | Delay = 0.0
+    production_delay_years: float | Delay | Mapping[Any, float | Delay] = 0.0
 
     def __post_init__(self):
         if not 0 <= self.launch <= 1:
             raise ValueError("launch must be a probability")
-        for name in (
-            "launch_delay_years",
-            "stand_down_years",
-            "production_delay_years",
-        ):
-            check_delay(getattr(self, name), name)
+        check_delay(self.stand_down_years, "stand_down_years")
+        for name in ("launch_delay_years", "production_delay_years"):
+            for value in _per_type_values(getattr(self, name)):
+                check_delay(value, name)
 
     @property
     def holds_launches(self) -> bool:
         """bool: Whether launches may fly later than they are booked."""
-        return self.launch_delay_years != 0 or (
-            self.launch > 0 and self.stand_down_years != 0
+        return any(
+            value != 0 for value in _per_type_values(self.launch_delay_years)
+        ) or (self.launch > 0 and self.stand_down_years != 0)
+
+    @property
+    def delays_production(self) -> bool:
+        """bool: Whether satellites may be produced later than planned."""
+        return any(
+            value != 0 for value in _per_type_values(self.production_delay_years)
         )
 
     @property
@@ -416,7 +426,7 @@ class FailureModel:
             self.life is not None
             or self.launch > 0
             or self.holds_launches
-            or self.production_delay_years != 0
+            or self.delays_production
         )
 
     def life_of(self, kind: Any) -> Lifetime | None:
@@ -430,6 +440,30 @@ class FailureModel:
             Lifetime | None: the life, or `None` if it does not fail
         """
         return _per_type(self.life, kind, "life")
+
+    def launch_delay_of(self, kind: Any) -> float | Delay:
+        """
+        Gets the delay of the launches of a type of satellite.
+
+        Args:
+            kind (Any): The type.
+
+        Returns:
+            float | Delay: the delay
+        """
+        return _per_type(self.launch_delay_years, kind, "launch delay")
+
+    def production_delay_of(self, kind: Any) -> float | Delay:
+        """
+        Gets the delay of the batches of a type of satellite.
+
+        Args:
+            kind (Any): The type.
+
+        Returns:
+            float | Delay: the delay
+        """
+        return _per_type(self.production_delay_years, kind, "production delay")
 
 
 @dataclass(frozen=True)
@@ -464,6 +498,22 @@ class RestorationPolicy:
     satellite that could not be launched (or stocked as a spare on the
     ground) before the end of the mission is not produced, but for a
     sustained constellation (see `DeploymentSchedule`).
+
+    Or the spares in orbit follow a policy of reorder points (`resupply`, see
+    `SparesPolicy`), in place of the numbers of spares and of `replenish`. Each plane
+    is launched with the most spares of the policy (`SparesPolicy.most_spares`), and
+    orders more once those it has and those ordered, less the failures that wait for
+    them, fall to its reorder point: from the ground (produced and launched together,
+    in the times of the other restorations), or from parking orbits that drift under
+    the planes, which order theirs from the ground from the first launch on, without
+    any before. A failed satellite takes a spare of its plane, or waits for the next:
+    it is not restored otherwise. An order lost in a launch is ordered again once that
+    is known. The parking orbits of each type of satellite are at the inclination of
+    its planes, equally spaced from the first of them, and drift with the orbits of the
+    satellites at the date of the mission (see `DeploymentSchedule.plan`). Spares
+    launched to them are in the histories of the mission (see `Launch.parking` and
+    `MissionHistory.resupplies`), and are to be sized for the delta-v of their
+    transfers (see `get_parking_transfers`), which a plan does not add.
 
     The satellites left in a plane may also spread evenly along it, to close
     the gap of one that failed: each has the propellant for a number of moves
@@ -509,6 +559,27 @@ class RestorationPolicy:
             `None` to compute it from the orbits of the satellites and the
             delta-v of a transfer (see `MissionTransfers.delta_v`), for which
             the satellites are then sized.
+        resupply (SparesPolicy | Mapping[Any, SparesPolicy] | None): The policy of
+            the spares in orbit of every type of satellite, or of each (by type,
+            every type of the deployment), by reorder points, or `None` for the
+            numbers of spares above.
+
+    Example:
+        Planes that hold up to three spares, resupplied in pairs from four parking
+        orbits::
+
+            from tatc.tradespace import RestorationPolicy, SparesPolicy
+
+            policy = RestorationPolicy(
+                resupply=SparesPolicy(
+                    order=2,
+                    reorder=1,
+                    parking_orbits=4,
+                    parking_altitude=700e3,
+                    parking_order=3,
+                    parking_reorder=1,
+                )
+            )
     """
 
     restore: bool = True
@@ -521,6 +592,7 @@ class RestorationPolicy:
     batch_years: float = 0.0
     respacings: int = 0
     respace_years: float | None = None
+    resupply: SparesPolicy | Mapping[Any, SparesPolicy] | None = None
 
     def __post_init__(self):
         for name in (
@@ -539,10 +611,40 @@ class RestorationPolicy:
         for name in ("orbit_spares", "ground_spares"):
             if any(value < 0 for value in _per_type_values(getattr(self, name))):
                 raise ValueError(f"{name} must not be negative")
+        self._check_resupply()
+
+    def _check_resupply(self) -> None:
+        """Checks the policy of the spares by reorder points, if any."""
+        if self.resupply is None:
+            return
+        for value in _per_type_values(self.resupply):
+            if not hasattr(value, "most_spares"):
+                raise TypeError(f"resupply must be a SparesPolicy, not {value!r}")
+        if not self.restore:
+            raise ValueError("resupply needs a policy that restores satellites")
+        others = _per_type_values(self.orbit_spares)
+        others += _per_type_values(self.ground_spares)
+        if any(value != 0 for value in others) or self.replenish:
+            raise ValueError(
+                "resupply replaces orbit_spares, ground_spares, and replenish"
+            )
+
+    def resupply_of(self, kind: Any) -> SparesPolicy | None:
+        """
+        Gets the policy of the spares of a type of satellite by reorder points.
+
+        Args:
+            kind (Any): The type.
+
+        Returns:
+            SparesPolicy | None: the policy, or `None` without one
+        """
+        return _per_type(self.resupply, kind, "resupply")
 
     def orbit_spares_of(self, kind: Any) -> int:
         """
-        Gets the spares in orbit in each plane of a type of satellite.
+        Gets the spares in orbit in each plane of a type of satellite, as it is
+        launched.
 
         Args:
             kind (Any): The type.
@@ -550,6 +652,8 @@ class RestorationPolicy:
         Returns:
             int: the number of spares
         """
+        if self.resupply is not None:
+            return self.resupply_of(kind).most_spares
         return int(_per_type(self.orbit_spares, kind, "orbit spares"))
 
     def ground_spares_of(self, kind: Any) -> int:
@@ -568,6 +672,14 @@ class RestorationPolicy:
 def _spares_restore(d: Scope) -> bool:
     """Whether spares are only kept by a policy that restores failures."""
     return bool(d.restore) or (d.orbit_spares == 0 and d.ground_spares == 0)
+
+
+def _resupply_restores(d: Scope) -> bool:
+    """Whether spares are only resupplied by a policy that restores failures."""
+    resupply = d.resupply
+    if isinstance(resupply, ChoiceValues):
+        resupply = resupply.value
+    return bool(d.restore) or resupply is None
 
 
 def policy_space(
@@ -605,6 +717,11 @@ def policy_space(
 
         space = space.extend(policy=policy_space(orbit_spares=Integer(0, 1)))
 
+    Spares that follow reorder points are a group of their own (`resupply`, see
+    `spares_space`), in place of the numbers of spares::
+
+        policy_space(restore=True, resupply=spares_space(reorder=Integer(0, 3)))
+
     Spares without restoration would never be used, so a constraint excludes
     them (unless `require_restoration` is `False`).
 
@@ -634,4 +751,6 @@ def policy_space(
         **others,
     }
     rules = ([_spares_restore] if require_restoration else []) + list(constraints)
+    if others.get("resupply") is not None:
+        rules.append(_resupply_restores)
     return DesignSpace(constraints=rules, **children)

@@ -45,6 +45,13 @@ class _Policy:
     years: float = 1.0
 
 
+@dataclasses.dataclass(frozen=True)
+class _Plan:
+    """A plan with a policy."""
+
+    policy: _Policy = _Policy()
+
+
 class TestReferences(unittest.TestCase):
     """
     Unit tests for references to the values of designs.
@@ -132,6 +139,10 @@ class TestConfigure(unittest.TestCase):
         self.assertEqual(configure(_Policy(), design.values), _Policy(spares=2))
         self.assertEqual(configure(_Policy(), design, years=2.0).years, 2.0)
         self.assertEqual(configure(_Policy(), {"spares": 3}), _Policy(spares=3))
+        # a field that is a dataclass, from a group of values
+        (nested,) = DesignSpace(policy=DesignSpace(spares=4)).enumerate()
+        plan = _Plan(_Policy(years=7.0))
+        self.assertEqual(configure(plan, nested), _Plan(_Policy(spares=4, years=7.0)))
         with self.assertRaisesRegex(TypeError, "values of a design"):
             configure(_Policy(), 3)
         with self.assertRaisesRegex(TypeError, "dataclass instance"):

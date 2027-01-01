@@ -181,6 +181,9 @@ Mission Design and Trade Studies
    * - What if launches are late or stand down after a failure, or satellites are launched only on need?
      - :py:obj:`~tatc.tradespace.FailureModel` (its `launch_delay_years` and `stand_down_years`), :py:obj:`~tatc.tradespace.ExponentialDelay`, :py:obj:`~tatc.tradespace.Stage` (its `on_failure`)
      - :doc:`/validation/trade_studies/ValidateLaunchOnNeedGPS`
+   * - How many spares should each plane have, from where, and what does the constellation see with them?
+     - :py:obj:`~tatc.tradespace.SparesPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `resupply`), :py:obj:`~tatc.tradespace.evaluate_spares`, :py:obj:`~tatc.tradespace.simulate_spares`
+     - :doc:`/validation/trade_studies/ValidateSparesCoverage`, :doc:`/validation/trade_studies/ValidateSparesMultiEchelon`
    * - How does what a constellation achieves change as its planes drift and seasons pass?
      - :py:obj:`~tatc.tradespace.MissionPlan` (its `window_years`), :py:obj:`~tatc.tradespace.missions.mission.MissionWindows`
      - :doc:`/examples/tradespace/PlanDeployment`

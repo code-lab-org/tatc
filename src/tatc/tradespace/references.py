@@ -142,7 +142,9 @@ def configure(base: Any, values: Any = None, **overrides: Any) -> Any:
     `DeploymentSchedule`) from the values of a design: the fields of `base`
     that the values name (such as those of `policy_space`, or design
     variables named after fields) are replaced by them, as are those given
-    as keyword arguments. Values that name no field are ignored::
+    as keyword arguments. A field that is a dataclass, and whose value is a
+    group (such as that of `spares_space`), is configured in turn. Values that
+    name no field are ignored::
 
         policy = configure(RestorationPolicy(), design.policy)
         schedule = configure(SCHEDULE, design, years=6)
@@ -178,11 +180,25 @@ def configure(base: Any, values: Any = None, **overrides: Any) -> Any:
     elif values is not None and not isinstance(values, Mapping):
         raise TypeError(f"configure requires the values of a design, not {values!r}")
     names = {field.name for field in dataclasses.fields(base)}
-    changes = {name: values[name] for name in (values or {}) if name in names}
+    changes = {
+        name: _configure_field(getattr(base, name), values[name])
+        for name in (values or {})
+        if name in names
+    }
     unknown = set(overrides) - names
     if unknown:
         raise ValueError(f"no fields named {sorted(unknown)}")
     return dataclasses.replace(base, **{**changes, **overrides})
+
+
+def _configure_field(base: Any, value: Any) -> Any:
+    """Gets the value of a field of a dataclass (see `configure`): configured from a
+    group of values, if the field is a dataclass, or else as it is."""
+    if isinstance(value, ChoiceValues) and not isinstance(value.value, Values):
+        return None if value.value is None else value
+    if isinstance(value, (Values, ChoiceValues)) and dataclasses.is_dataclass(base):
+        return configure(base, value)
+    return value
 
 
 def _get_keywords(function: Callable[..., Any]) -> dict[str, Any]:
