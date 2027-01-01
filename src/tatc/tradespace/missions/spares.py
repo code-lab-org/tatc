@@ -297,7 +297,7 @@ class ParkingTransfers:
     """float: The rate of the right ascension of the parking orbits relative
     to the planes (radians per year)."""
     delta_v: float
-    """float: The velocity of a Hohmann transfer from a parking orbit to a
+    """float: The delta-v of a Hohmann transfer from a parking orbit to a
     plane (meters per second)."""
     flight: float
     """float: The time of flight of a transfer (years), half the period of
@@ -317,7 +317,7 @@ def get_parking_transfers(chain: SupplyChain, policy: SparesPolicy) -> ParkingTr
     Gets the transfers of spares from a policy's parking orbits to the planes
     of a constellation: the drift of the parking orbits relative to the
     planes, by J2 nodal regression (see `compute_j2_raan_rate`), and the
-    velocity (see `compute_transfer_delta_v`), time of flight, and propellant
+    delta-v (see `compute_transfer_delta_v`), time of flight, and propellant
     (see `compute_propellant_mass`, of the satellites' dry mass and specific
     impulse) of a Hohmann transfer (Eqs. 2 to 4 of Jakob et al., 2019).
 

@@ -103,7 +103,7 @@ def _get_geosynchronous(eccentricity, inclination, node, epoch=EPOCH):
 
 class TestStationKeeping(unittest.TestCase):
     """
-    Tests the velocities of station-keeping.
+    Tests the delta-v of station-keeping.
     """
 
     def test_geostationary_inclination(self):
@@ -197,7 +197,7 @@ class TestStationKeeping(unittest.TestCase):
 
     def test_near_equatorial(self):
         """
-        Tests that a small inclination changes the velocity little.
+        Tests that a small inclination changes the delta-v little.
         """
         flat = compute_station_keeping(GEO, 15).inclination
         for inclination in (1e-6, 0.05, 0.49, 0.51, 1):
@@ -235,7 +235,7 @@ class TestStationKeeping(unittest.TestCase):
 
     def test_equatorial_integration(self):
         """
-        Tests that the velocity to hold equatorial orbits is that of the tilt, at the
+        Tests that the delta-v to hold equatorial orbits is that of the tilt, at the
         end of each year, of the vector of their angular momentum, integrated with
         the oblateness on its tilted plane, by a burn on the axis of the tilt.
         """
@@ -296,7 +296,7 @@ class TestStationKeeping(unittest.TestCase):
 
     def test_equatorial_node(self):
         """
-        Tests that the velocities to hold an equatorial orbit do not depend on its
+        Tests that the delta-v to hold an equatorial orbit does not depend on its
         node, which is arbitrary, but on the direction of its perigee.
         """
         for perigee in (True, False):
@@ -389,7 +389,7 @@ class TestStationKeeping(unittest.TestCase):
 
     def test_options(self):
         """
-        Tests that only the elements to hold take velocity, by orbit, and that
+        Tests that only the elements to hold take delta-v, by orbit, and that
         holding the perigee changes that of the inclination of eccentric orbits.
         """
         none = StationKeeping(inclination=False, perigee=False, longitude=False)
@@ -419,12 +419,12 @@ class TestStationKeeping(unittest.TestCase):
 
 class TestHighBudgets(unittest.TestCase):
     """
-    Tests the velocity budgets of geosynchronous and highly elliptical orbits.
+    Tests the delta-v budgets of geosynchronous and highly elliptical orbits.
     """
 
     def test_injection(self):
         """
-        Tests that the velocity from a transfer orbit is that of a burn at its
+        Tests that the delta-v from a transfer orbit is that of a burn at its
         apogee, combined with its change of inclination.
         """
         radius = GEO.get_semimajor_axis()
@@ -477,7 +477,7 @@ class TestHighBudgets(unittest.TestCase):
 
     def test_graveyard(self):
         """
-        Tests the raise of a graveyard orbit (ITU-R S.1003-2) and its velocity,
+        Tests the raise of a graveyard orbit (ITU-R S.1003-2) and its delta-v,
         about 11 meters per second for 300 km.
         """
         self.assertAlmostEqual(compute_graveyard_raise(0.02, 1.2), 259e3)
@@ -545,7 +545,7 @@ class TestHighBudgets(unittest.TestCase):
     def test_eccentric_disposal(self):
         """
         Tests that the perigee of a highly elliptical orbit is lowered at its
-        apogee, for little velocity.
+        apogee, for little delta-v.
         """
         rule = DisposalRule(perigee_altitude=50e3)
         budget = compute_delta_v_budget(
@@ -875,7 +875,7 @@ class TestSizeHighSpacecraft(unittest.TestCase):
     def test_electric_station_keeping(self):
         """
         Tests that sizing warns that the power of electric thrusters leaves out
-        station-keeping, if it takes more velocity than drag.
+        station-keeping, if it takes more delta-v than drag.
         """
         electric = {"specific_impulse": 1800, "thruster_efficiency": 0.5}
         satellite = Satellite(name="satellite", orbit=GEO)
@@ -917,7 +917,7 @@ class TestSizeHighSpacecraft(unittest.TestCase):
     def test_mutual_orbiting_group(self):
         """
         Tests that station-keeping, that of the member that needs the most, changes
-        no other velocity of a constellation whose members' inclinations differ.
+        no other delta-v of a constellation whose members' inclinations differ.
         """
         group = MOGConstellation(
             name="group",

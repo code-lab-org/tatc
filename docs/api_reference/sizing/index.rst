@@ -3,7 +3,7 @@ Sizing Functions
 ================
 
 Sizing functions estimate what a spacecraft needs to keep its orbit for its
-life: the velocity to raise its orbit from a launch's injection, to hold it
+life: the delta-v to raise its orbit from a launch's injection, to hold it
 against drag and the pull of the Moon and the Sun, and to dispose of it, and the propellant these take; and size
 spacecraft from their payloads by assumptions a study states, checking that
 their orbits last their lives and meet their disposal rules, with the
@@ -62,8 +62,8 @@ Power Systems
 
 .. autodata:: tatc.sizing.power.SOLAR_IRRADIANCE
 
-Velocity Budgets
-----------------
+Delta-v Budgets
+---------------
 
 .. autofunction:: tatc.sizing.compute_delta_v_budget
 

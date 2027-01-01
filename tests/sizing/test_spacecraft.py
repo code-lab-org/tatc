@@ -397,7 +397,7 @@ class TestElectricPropulsion(unittest.TestCase):
         )
         self.assertTrue(sized.feasible)
         # the thrusters' power at the drag of the mean activity is that of
-        # the velocity budget
+        # the delta-v budget
         moderate = size_spacecraft(
             get_satellite(300e3), ELECTRIC.model_copy(update={"activity": "moderate"})
         )

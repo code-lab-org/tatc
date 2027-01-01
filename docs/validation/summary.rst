@@ -668,7 +668,7 @@ Trade Studies
        (Tables 1, 4, and 5, Figs. 4 to 11)
      - Table 4's probabilities, fragments, and emission potentials to its precision, in the cells below each altitude
        its probabilities identify; one solar activity of TAT-C's thermosphere (an index of 0.75) gives its nine wet
-       masses within 1.5%, but its propellant (eq. 6, and the velocity of drag of the wet mass) understates its 300 km
+       masses within 1.5%, but its propellant (eq. 6, and the delta-v of drag of the wet mass) understates its 300 km
        design (107 vs. 356 kg by `size_spacecraft`, with 1.9 to 2.2 times the probability); the probability peaks
        50 km above the flux, as published; eqs. 14 to 23 give Table 5's counts, but TAT-C's coverage of the counted
        Walker constellations observes 49 to 54% of 40 deg N in the worst hour, as eq. 21 doubles the swath (88 to 93%

@@ -438,7 +438,7 @@ class RestorationPolicy:
         detection_years (float): The time to know of a failure.
         drift_years (float | None): The time for a spare in orbit to take the
             place of a failed satellite, or `None` to compute it from the orbits
-            of the satellites and the velocity of a transfer (see
+            of the satellites and the delta-v of a transfer (see
             `MissionTransfers.delta_v`, which a policy that restores failed
             satellites then needs, with or without spares in orbit).
         procurement_years (float): The time from ordering a satellite to the
@@ -458,7 +458,7 @@ class RestorationPolicy:
         respace_years (float | None): The time of each of these moves, such as by
             differential drag (see `tatc.sizing.compute_drag_phasing_time`), or
             `None` to compute it from the orbits of the satellites and the
-            velocity of a transfer (see `MissionTransfers.delta_v`), for which
+            delta-v of a transfer (see `MissionTransfers.delta_v`), for which
             the satellites are then sized.
     """
 

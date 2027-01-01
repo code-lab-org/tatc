@@ -1,7 +1,7 @@
 """
 Transfers of satellites between near-circular orbits over time: the maneuvers
 that move a satellite to another altitude, orbit plane, or position in its
-plane, the velocity and time they take, and the orbit of the satellite before,
+plane, the delta-v and time they take, and the orbit of the satellite before,
 during, and after them, from which analyses collect its observations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
@@ -73,7 +73,7 @@ class OrbitManeuver(BaseModel):
 
     start: AwareDatetime = Field(..., description="The start.")
     end: AwareDatetime = Field(..., description="The end.")
-    delta_v: float = Field(..., ge=0, description="The velocity (meters per second).")
+    delta_v: float = Field(..., ge=0, description="The delta-v (meters per second).")
     initial_altitude: float = Field(
         ..., description="The mean altitude (meters) before the maneuver."
     )
@@ -133,7 +133,7 @@ class OrbitTransfer(BaseModel):
 
     @property
     def delta_v(self) -> float:
-        """float: The total velocity (meters per second)."""
+        """float: The total delta-v (meters per second)."""
         return sum(maneuver.delta_v for maneuver in self.maneuvers)
 
     @property
@@ -177,7 +177,7 @@ class _Segment(NamedTuple):
 
 
 class _Move(NamedTuple):
-    """The segments and velocity of a maneuver."""
+    """The segments and delta-v of a maneuver."""
 
     segments: list[_Segment]
     delta_v: float
@@ -198,7 +198,7 @@ class _Plan(NamedTuple):
 
     @property
     def delta_v(self) -> float:
-        """float: The velocity (meters per second)."""
+        """float: The delta-v (meters per second)."""
         return self.departure.delta_v + self.arrival.delta_v
 
     @property
@@ -270,7 +270,7 @@ def _get_move(
     last (kept, as the satellites of a launch share them). The orbit steps from
     one to the other about midway through a Hohmann transfer, when it gains the
     phase of the transfer's ellipse (half a revolution, see `_split_hohmann`), and
-    in equal steps of velocity through a spiral.
+    in equal steps of delta-v through a spiral.
     """
     plane = 0.0
     if last != first:
@@ -663,7 +663,7 @@ def plan_transfer(
     Nodal Precession"). At another altitude, its period differs from the final
     orbit's, which changes its position along the orbit (its phase), and so
     does the precession of its node by the Earth's oblateness, which changes
-    its plane, without velocity but over time. Nodes do not drift apart so
+    its plane, without delta-v but over time. Nodes do not drift apart so
     between polar orbits, of an inclination of 90 degrees.
 
     The changes of the node and phase are relative to a *reference satellite*,
@@ -682,9 +682,9 @@ def plan_transfer(
     (as a change of inclination could otherwise cause). The changes achieved
     are those of the transfer returned.
 
-    The drift altitude follows from what is limited: the velocity (`delta_v`),
-    for the soonest arrival, or the time (`duration`), for the least velocity
-    (with both, the least velocity, if within its limit). With neither, the
+    The drift altitude follows from what is limited: the delta-v (`delta_v`),
+    for the soonest arrival, or the time (`duration`), for the least delta-v
+    (with both, the least delta-v, if within its limit). With neither, the
     satellite drifts in its initial orbit until it leaves for the final one,
     if that reaches the changes, as COSMIC's satellites did.
 
@@ -693,7 +693,7 @@ def plan_transfer(
     than that of impulses counts in the plan.
 
     The satellite is taken to hold its altitude against drag throughout, whose
-    velocity is not counted (see `tatc.utils.compute_drag_delta_v`, which grows
+    delta-v is not counted (see `tatc.utils.compute_drag_delta_v`, which grows
     fast below 400 km), and its orbit is returned without drag (and without a
     repeat cycle). A transfer of the orbit of another transfer, from a later
     start, continues it.
@@ -711,7 +711,7 @@ def plan_transfer(
         inclination_change (float): The change of the inclination (degrees),
             by the last burn at the higher of its altitudes. The nodes
             precess at the rate of the initial inclination until then.
-        delta_v (float | None): The most velocity (meters per second).
+        delta_v (float | None): The most delta-v (meters per second).
         duration (datetime.timedelta | None): The most time to the arrival.
         acceleration (float | None): The acceleration (meters per second
             squared) of continuous thrust, or `None` for impulses.
@@ -869,10 +869,10 @@ def plan_transfer_to(
         target (AllOrbits): The orbit of the place to reach.
         start (datetime.datetime): The time from which the satellite may
             maneuver.
-        delta_v (float | None): The most velocity (meters per second), for the
+        delta_v (float | None): The most delta-v (meters per second), for the
             soonest arrival.
         duration (datetime.timedelta | None): The most time to the arrival, for
-            the least velocity. With neither, the satellite drifts in its
+            the least delta-v. With neither, the satellite drifts in its
             initial orbit.
         acceleration (float | None): The acceleration (meters per second
             squared) of continuous thrust, or `None` for impulses.
@@ -974,14 +974,14 @@ def plan_launch_transfers(
     With a `delta_v`, each satellite arrives as soon as it allows, by drifting at
     a lower altitude (or a higher one). Without, each waits in the injection
     orbit until it raises its orbit, as COSMIC's satellites did, which takes the
-    least velocity.
+    least delta-v.
 
     Args:
         targets (Sequence[AllOrbits]): The orbits of the places of the
             satellites, of one inclination.
         start (datetime.datetime): The time of the injection.
         altitude (float): The mean altitude (meters) of the injection orbit.
-        delta_v (float | None): The most velocity (meters per second) of each
+        delta_v (float | None): The most delta-v (meters per second) of each
             satellite, or `None` to wait in the injection orbit.
         acceleration (float | None): The acceleration (meters per second
             squared) of continuous thrust, or `None` for impulses.
@@ -993,7 +993,7 @@ def plan_launch_transfers(
     Raises:
         OrbitError: If an orbit is not near-circular, or has a period of 225
             minutes or longer (a `ValueError`).
-        ValueError: If no transfer reaches a place within the velocity, the
+        ValueError: If no transfer reaches a place within the delta-v, the
             inclinations of the places differ, or an argument is invalid.
 
     Example:

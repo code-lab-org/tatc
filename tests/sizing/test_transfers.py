@@ -106,7 +106,7 @@ class TestPlanTransfer(unittest.TestCase):
 
     def test_published_deployment(self):
         """
-        Tests the least-velocity deployment of four planes from one launch of
+        Tests the least-delta-v deployment of four planes from one launch of
         McGrath and Macdonald (2020, Table 3): 940, 1,878, and 2,816 days, and
         3 for the plane raised at once.
         """
@@ -128,7 +128,7 @@ class TestPlanTransfer(unittest.TestCase):
 
     def test_delta_v_limit(self):
         """
-        Tests that more velocity arrives sooner, spending the limit.
+        Tests that more delta-v arrives sooner, spending the limit.
         """
         orbit = circular(516e3, 72)
         durations = []
@@ -146,8 +146,8 @@ class TestPlanTransfer(unittest.TestCase):
 
     def test_duration_limit(self):
         """
-        Tests that a limit of time gives the least velocity, which a limit of
-        that velocity turns back into the time.
+        Tests that a limit of time gives the least delta-v, which a limit of
+        that delta-v turns back into the time.
         """
         orbit = circular(516e3, 72)
         wanted = {"altitude": 800e3, "node_change": -30}
@@ -454,7 +454,7 @@ class TestPlanTransfer(unittest.TestCase):
         cases = {
             "the wrong way without a limit": {"altitude": 800e3, "node_change": 30},
             "no drift without a limit": {"phase_change": 60},
-            "too little velocity": {"altitude": 800e3, "delta_v": 100},
+            "too little delta-v": {"altitude": 800e3, "delta_v": 100},
             "too little time": {"node_change": -30, "duration": DAY},
         }
         for name, arguments in cases.items():
@@ -565,7 +565,7 @@ class TestTransferTo(unittest.TestCase):
 
     def test_duration(self):
         """
-        Tests that more time takes less velocity.
+        Tests that more time takes less delta-v.
         """
         target = placed(550e3, 53, node=10)
         months = [
@@ -716,7 +716,7 @@ class TestLaunchTransfers(unittest.TestCase):
     def test_cosmic(self):
         """
         Tests COSMIC's design: planes 30 degrees apart, reached every 97 days
-        by satellites that wait at 516 km, for the velocity of the raise.
+        by satellites that wait at 516 km, for the delta-v of the raise.
         """
         targets = [
             placed(800e3, 72, node=30 * plane, latitude=52.5 * plane)
@@ -777,7 +777,7 @@ class TestLaunchTransfers(unittest.TestCase):
     def test_same_altitude(self):
         """
         Tests an injection in the final orbit, from which a satellite drifts away
-        only with a velocity.
+        only with a delta-v.
         """
         targets = [placed(550e3, 53, latitude=latitude) for latitude in (0, 90)]
         transfers = plan_launch_transfers(targets, START, 550e3, delta_v=10)

@@ -133,11 +133,11 @@ class Stage:
     reconfiguration begins does not move, and its new position awaits
     restoration (if the policy restores failures) or its planned
     replacement. The maneuvers cost what the cost model gives for each
-    satellite moved (see `OperationsCost.per_move`), and their velocity
+    satellite moved (see `OperationsCost.per_move`), and their delta-v
     sizes the satellites' propellant (such as `SpacecraftSizing.other_delta_v`
     of `tatc.sizing.compute_transfer_delta_v`, in a `MissionPlan`). With
     `transfer_years` of `None`, the time of each satellite is computed from its
-    orbit, that of its new position, and the velocity of the transfers of the
+    orbit, that of its new position, and the delta-v of the transfers of the
     plan, which also sizes it (see `MissionTransfers.delta_v`).
 
     Args:
@@ -842,7 +842,7 @@ class DeploymentSchedule:
             ValueError: if a plane is in several stages or is not a plane of
                 the layouts, if no satellites are planned, if the spares of
                 the policy lack a type of the layouts, if transfers or
-                respacings lack the satellites, windows, or velocity that they
+                respacings lack the satellites, windows, or delta-v that they
                 need, or if satellites to respace are not evenly spaced.
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`), or cannot reach its place, or move

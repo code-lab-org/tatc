@@ -1,5 +1,5 @@
 """
-Sizing of spacecraft for pre-Phase A studies: the velocity budgets of their
+Sizing of spacecraft for pre-Phase A studies: the delta-v budgets of their
 orbits (raising, holding against drag, station-keeping, and disposal), the propellant of those
 budgets, the mass and power of spacecraft sized from their payloads, the
 power of electric thrusters, solar arrays and batteries, the risk of
