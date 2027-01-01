@@ -8,8 +8,9 @@ failure rate may vary over its lifecycle: constant (`ExponentialLifetime`),
 decreasing in infancy or increasing with wear (`WeibullLifetime`), both (`BathtubLifetime`,
 the earliest of competing causes), or given by intervals of age
 (`PiecewiseLifetime`). A `FailureModel` gives the life of each type of satellite, the
-probability that a launch fails, and how late launches and satellites are (see
-`Delay`), and a `RestorationPolicy` whether and
+probability that a launch fails, the lives of the instruments of the satellites, and
+how late launches and satellites are (see `Delay`), and a `RestorationPolicy` whether
+and
 how failed satellites are restored: by spares in orbit, by spares on the
 ground, or by satellites built when needed. A policy is a decision of a
 design with a fragment of a design space (`policy_space`), whose values
@@ -378,6 +379,12 @@ class FailureModel:
     replacements keep their dates, a design life after the launch planned before
     them, and the mission its beginning and end, those of its plan.
 
+    A satellite may also lose its instruments one by one (`instruments`), each after a
+    life from the launch of the satellite. It operates with the others, without the
+    observations of those that failed, until it fails or has lost them all. A policy may
+    replace it before then, once it loses one that is critical (see
+    `RestorationPolicy.critical_instruments`).
+
     Args:
         life (Lifetime | Mapping[Any, Lifetime] | None): The life of the
             satellites.
@@ -388,6 +395,21 @@ class FailureModel:
             fails.
         production_delay_years (float | Delay | Mapping[Any, float | Delay]): The
             delay of each batch of satellites ordered during the mission.
+        instruments (Mapping[str, Lifetime | None] | None): The life of each instrument,
+            by its name, of the satellites that carry it (see `Satellite.instruments`).
+            Those that are not named do not fail, nor do those of satellites given by
+            their names, each of which is taken to carry the instruments named here.
+
+    Example:
+        Satellites that last ten years on average, a radiometer that lasts eight, and
+        an imager that does not fail::
+
+            from tatc.tradespace import ExponentialLifetime, FailureModel
+
+            model = FailureModel(
+                ExponentialLifetime(rate=1 / 10),
+                instruments={"Radiometer": ExponentialLifetime(rate=1 / 8)},
+            )
     """
 
     life: Lifetime | Mapping[Any, Lifetime | None] | None = None
@@ -395,10 +417,13 @@ class FailureModel:
     launch_delay_years: float | Delay | Mapping[Any, float | Delay] = 0.0
     stand_down_years: float | Delay = 0.0
     production_delay_years: float | Delay | Mapping[Any, float | Delay] = 0.0
+    instruments: Mapping[str, Lifetime | None] | None = None
 
     def __post_init__(self):
         if not 0 <= self.launch <= 1:
             raise ValueError("launch must be a probability")
+        if self.instruments is not None and not isinstance(self.instruments, Mapping):
+            raise TypeError("instruments are a mapping of names to lives")
         check_delay(self.stand_down_years, "stand_down_years")
         for name in ("launch_delay_years", "production_delay_years"):
             for value in _per_type_values(getattr(self, name)):
@@ -419,6 +444,11 @@ class FailureModel:
         )
 
     @property
+    def loses_instruments(self) -> bool:
+        """bool: Whether instruments of satellites that operate may fail."""
+        return any(life is not None for life in (self.instruments or {}).values())
+
+    @property
     def is_random(self) -> bool:
         """bool: Whether the model changes a mission, which needs a seed."""
         return (
@@ -426,6 +456,7 @@ class FailureModel:
             or self.launch > 0
             or self.holds_launches
             or self.delays_production
+            or self.loses_instruments
         )
 
     def life_of(self, kind: Any) -> Lifetime | None:
@@ -551,6 +582,13 @@ class RestorationPolicy:
     not of those spaced farther apart, whose phasing with other planes it breaks: a
     trade of both shows whether it helps a design.
 
+    A satellite that still operates may be replaced too, from the same sources, by a
+    policy that restores those that fail: once it loses one of the
+    `critical_instruments` (see `FailureModel.instruments`), requested when that is
+    known, or `anticipation_years` before it runs out of propellant (see
+    `PropellantSupply`), unless a planned replacement arrives before. It operates until
+    its replacement does, or fails.
+
     A deployment has one policy (see `DeploymentSchedule.plan`), with which
     it simulates its missions (see `Deployment.simulate`).
 
@@ -585,6 +623,13 @@ class RestorationPolicy:
             the spares in orbit of every type of satellite, or of each (by type,
             every type of the deployment), by reorder points, or `None` for the
             numbers of spares above.
+        critical_instruments (Sequence[str]): The names of the instruments without which
+            a satellite is replaced, as one that fails.
+        anticipation_years (float): How long before a satellite runs out of propellant
+            its replacement is requested, such as the time to produce and launch it (0
+            to replace it as one that fails). A satellite that lasts no longer is
+            replaced as soon as possible, but its replacement not before the former
+            would have run out.
 
     Example:
         Planes that hold up to three spares, resupplied in pairs from four parking
@@ -617,8 +662,15 @@ class RestorationPolicy:
     resupply: SparesPolicy | Mapping[Any, SparesPolicy] | None = field(
         default=None, metadata={CONFIGURE: _configure_resupply}
     )
+    critical_instruments: Sequence[str] = ()
+    anticipation_years: float = 0.0
 
     def __post_init__(self):
+        if isinstance(self.critical_instruments, str):
+            raise TypeError("critical_instruments are a sequence of names")
+        object.__setattr__(
+            self, "critical_instruments", tuple(self.critical_instruments)
+        )
         for name in (
             "detection_years",
             "drift_years",
@@ -626,6 +678,7 @@ class RestorationPolicy:
             "batch_years",
             "respacings",
             "respace_years",
+            "anticipation_years",
         ):
             value = getattr(self, name)
             if value is None and name in ("drift_years", "respace_years"):

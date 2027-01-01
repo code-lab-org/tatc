@@ -206,6 +206,7 @@ class Periods:
                         float(middle) - history.begin,
                         history.in_transfer(float(middle)),
                         history.shifted(float(middle)),
+                        history.impaired(float(middle)),
                     )[name]
                 ]
                 for positions, middle in zip(self.positions, middles)
@@ -224,6 +225,7 @@ def _periods(
     the changes of the satellites operating, the arrivals of those that operate
     on the way to their places (see `MissionHistory.transfers`), those of the
     satellites that move after others fail (see `MissionHistory.respaced`), the
+    failures of their instruments (see `MissionHistory.impairments`), the
     times of a grid (years after the first launch), and those of the windows of the
     capability of its satellites, if several (see `MissionWindows`).
     """
@@ -244,6 +246,8 @@ def _periods(
             np.asarray([item.end for item in history.transfers], dtype=float),
             np.asarray([item.time for item in history.respaced], dtype=float),
             np.asarray([item.end for item in history.respaced], dtype=float),
+            np.asarray([item.time for item in history.impairments], dtype=float),
+            np.asarray([item.end for item in history.impairments], dtype=float),
             begin + np.asarray(list(grid), dtype=float),
             begin + (np.empty(0) if windows is None else windows.bounds),
         ]

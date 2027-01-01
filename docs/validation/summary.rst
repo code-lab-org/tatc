@@ -734,6 +734,18 @@ Trade Studies
        or 22 satellites with a delay of 1 year (GAO: 21) and 18 or 19 with 2 years (GAO: 18), from a decline that
        begins up to about a year early (0.8 to 0.9 and 1.2 to 1.3 satellites rms over all months); delays of production and stages decided on failures are not validated
        (:doc:`trade_studies/ValidateLaunchOnNeedGPS`)
+   * - Propellant and instruments as limits of satellite life (`PropellantSupply`, `instruments` of `FailureModel`,
+       `critical_instruments` and `anticipation_years` of `RestorationPolicy`)
+     - TRMM: the propellant left from 2001 to 2009 (Kakar, 2010), and its end on July 8, 2014; the solar activity
+       recorded since 1957; WMO OSCAR: four instruments of NOAA-15 to -19 and MetOp-A, -B, and -C, from 1998 to 2026
+     - Propellant used at 350 km 5% below the record, with the drag fitted at 402.5 km, but the end of
+       the propellant had TRMM stayed there 6 to 8 months after NASA's estimate; the end of the propellant
+       91 days late, predicted from 2005 with the recorded solar activity (3% of 8.6 years); delta-v against drag
+       that differs from a plan with an average solar cycle by a spread of 0.30 to 0.44 over 10 years and 0.48 to
+       0.67 over 5 (standard deviation of the logarithm); the share of satellites with each instrument that works
+       within 0.04 over 20 years on average, but up to 0.36 off at single ages, as sounders wear out and constant rates
+       do not; 0.60 with both microwave sounders (recorded: 0.65), from lives fitted to each alone; the policies, and
+       the propellant of moves, are not validated (:doc:`trade_studies/ValidateSatelliteLives`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
      - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
@@ -1017,6 +1029,10 @@ Not Modeled
   of view, and slews between attitudes, which are instantaneous in attitude
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
+* Partial failures other than of whole instruments, such as channels lost, noise,
+  or power that degrades: `FailureModel` gives each instrument one life, after
+  which its observations are lost. Instruments fail independently of each other,
+  and spares in orbit keep their instruments and propellant until they are used.
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.

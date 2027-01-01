@@ -149,7 +149,7 @@ Failures
 
 .. autoclass:: tatc.tradespace.FailureModel
    :members: life_of, launch_delay_of, production_delay_of, holds_launches,
-      delays_production, is_random
+      delays_production, loses_instruments, is_random
 
 .. autoclass:: tatc.tradespace.missions.failures.Lifetime
    :members: survival, hazard, cumulative_hazard, sample, from_uniform, dimensions, stressed
@@ -164,6 +164,18 @@ Failures
 
 .. autoclass:: tatc.tradespace.RestorationPolicy
    :members: orbit_spares_of, ground_spares_of, resupply_of
+
+Propellant
+==========
+
+.. automodule:: tatc.tradespace.missions.propellant
+   :no-members:
+
+.. autoclass:: tatc.tradespace.PropellantSupply
+   :members: usable, until, factor, of_sizing, is_given
+
+.. autoclass:: tatc.tradespace.DeltaVUse
+   :members: total, until
 
 Delays
 ======
@@ -225,6 +237,8 @@ Missions
    :members: duration
 
 .. autoclass:: tatc.tradespace.missions.mission.Failure
+
+.. autoclass:: tatc.tradespace.missions.mission.Impairment
 
 .. autoclass:: tatc.tradespace.missions.mission.Restoration
 

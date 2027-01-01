@@ -342,6 +342,9 @@ class _Manifest:
         self.lines = dict(deployment.development) if lines is None else lines
         self.booked = [] if booked is None else booked
         self.late = late
+        # the planned replacements of a sustained constellation due after the end, if
+        # its policy anticipates satellites that run out (see `Deployment.upcoming`)
+        self.upcoming: list[Launch] = []
         # the time until which launches stand down (see `FailureModel`), and those
         # that wait have flown
         self.grounded = -math.inf
@@ -378,7 +381,9 @@ class _Manifest:
             for kind, developed in deployment.development.items()
         }
         booked = sorted({launch.time for launch in deployment.launches})
-        return cls(deployment, production, lines, booked, late)
+        manifest = cls(deployment, production, lines, booked, late)
+        manifest.upcoming = list(deployment.upcoming)
+        return manifest
 
     def plane(self, plane: int) -> tuple[int, Any]:
         """The index and values of a plane (see `DeploymentSchedule`)."""
@@ -565,11 +570,14 @@ class _Manifest:
                 )
         if end is None:  # a mission that begins at the first launch
             end = min(launch.time for launch in launches) + self.schedule.years
+        known = len(self.upcoming)
         launches += self.replace(launches, end)
         planner = self.deployment.planner
         if planner is None:
             return launches
-        return planner.launch(launches, end - self.schedule.years)
+        begin = end - self.schedule.years
+        self.upcoming[known:] = planner.launch(self.upcoming[known:], begin)
+        return planner.launch(launches, begin)
 
     def _late(
         self, portions: Sequence[tuple[int, int, int]], time: float, end: float
@@ -632,12 +640,15 @@ class _Manifest:
                 time = _next_slot(schedule, self.booked, need)
                 if not schedule.sustained and self._late(portions, time, end):
                     time = math.inf
-            if time < end - 1e-9:
-                bisect.insort(self.booked, time)
+            flies = time < end - 1e-9
+            anticipated = (
+                schedule.sustained and self.deployment.policy.anticipation_years > 0
+            )
+            if flies or anticipated:
                 vehicle = next(self.vehicles) if len(portions) > 1 else None
-                replacements.extend(
+                (replacements if flies else self.upcoming).extend(
                     Launch(
-                        time,
+                        time if time < math.inf else need,
                         plane,
                         kind,
                         first,
@@ -648,6 +659,8 @@ class _Manifest:
                     )
                     for plane, first, carried_count in portions
                 )
+            if flies:
+                bisect.insort(self.booked, time)
                 following = time + life
             elif (
                 schedule.sustained
