@@ -363,7 +363,7 @@ def find_flyovers(
     kilometers and seconds from those that it is propagated to. One of the least
     delta-v passes with the place at the edge of the swath: give a width somewhat less
     than that of the instrument (such as by 10 kilometers) to have it in view. As for
-    `plan_transfer`, drag is not counted.
+    `plan_transfer`, drag is not counted from the start.
 
     Args:
         orbit (AllOrbits): The orbit, near-circular.
@@ -391,8 +391,8 @@ def find_flyovers(
         list[Flyover]: the flyovers, in order of their times
 
     Raises:
-        OrbitError: If the orbit is not near-circular, or has a period of 225 minutes
-            or longer (a `ValueError`).
+        OrbitError: If the orbit is not near-circular, has decayed by the start, or
+            has a period of 225 minutes or longer (a `ValueError`).
         ValueError: If the swath width is not positive, or a limit or a time is
             invalid.
 

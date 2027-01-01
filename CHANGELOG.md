@@ -26,7 +26,7 @@ Added:
  - Option `event_column` of `compute_event_responses`: observations that answer only one event, such as those of a satellite launched for it.
  - Function `plan_plane_change` (of `tatc.sizing`): the change of the orbit plane of a satellite by one burn where the planes cross.
  - Option `min_elevation_angle` of `collect_observations`: the least elevation angle of a satellite at which it observes a point, whatever its altitude and field of regard.
- - Function `get_mean_elements` (of `tatc.sizing`): the mean elements of an orbit at a time, without drag.
+ - Function `get_mean_elements` (of `tatc.sizing`): the mean elements of an orbit at a time, without drag from then. A satellite in a near-circular low orbit is where its drag until then, or its repeat cycle, has it, as are those of `plan_transfer`, `plan_plane_change`, `find_flyovers`, and `ManeuverPlanner` as they start; one that has decayed by then raises an `OrbitError`.
  - Function `get_argument_of_latitude` (of `tatc.sizing`): the position of a satellite along its orbit.
  - Option `after` of `Observations`: the observations of a later period.
  - The metrics of an `ObservationStudy` may have parameters named `start` and `end`, which are given the period of their observations, unless they have values already (defaults other than `None`), so that metrics such as those of `compute_revisit_statistics` need not refer to a fixed period.

@@ -654,8 +654,13 @@ def _list_launches(
     Lists the launches whose satellites pass over an event from a time, in order of
     their flyovers, each with the view in which it is to observe.
     """
-    element = get_mean_elements(plan.satellite.orbit, begin)
-    altitude = _get_altitude(plan.satellite, begin)
+    # (the satellite is on the ground: the drag of its orbit does not lower it)
+    given = plan.satellite.orbit.to_gp_orbit()
+    active = given.elements[given.get_element_index(begin)]
+    element = get_mean_elements(
+        GeneralPerturbationsOrbit(elements=[active], remove_drag=True), begin
+    )
+    altitude = float(element.get_semimajor_axis()) - EARTH_MEAN_RADIUS
     launches = []
     for inclination in select_inclinations(
         plan.site,

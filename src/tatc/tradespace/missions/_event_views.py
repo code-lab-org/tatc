@@ -17,14 +17,9 @@ import numpy.typing as npt
 from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 
-from ..._core.angles import wrap_degrees
 from ..._core.ellipsoid import geodetic_to_rectangular
 from ..._core.time import shift_time, to_utc
-from ...constants import (
-    EARTH_EQUATORIAL_RADIUS,
-    EARTH_MEAN_RADIUS,
-    EARTH_ROTATION_RATE,
-)
+from ...constants import EARTH_MEAN_RADIUS, EARTH_ROTATION_RATE
 from ...schemas import (
     AttitudeSchedule,
     ConicalInstrument,
@@ -39,10 +34,11 @@ from ...schemas.instrument.conical import get_cone_ray
 from ...schemas.orbit import AllOrbits
 from ...schemas.orbit.gp_elements import GeneralPerturbationsElements
 from ...sizing import get_mean_elements
+from ...sizing._drag_release import get_normals
 from ...sizing._ground_passes import SolarLimits
-from ...sizing.orbits import MAX_ECCENTRICITY
+from ...sizing.orbits import MAX_ECCENTRICITY, OrbitError
 from ...sizing.transfers import DEEP_SPACE_PERIOD_S
-from ...utils import compute_argument_of_latitude, compute_earth_central_angle
+from ...utils import compute_earth_central_angle
 from ...utils._rays import compute_projected_rays
 from ...utils.projection import ViewGeometry
 
@@ -51,12 +47,6 @@ _RAYS = 721
 
 _SAME_M = 2e3
 """The most difference (meters) of the edges of swaths taken as the same."""
-
-_FIT_REVOLUTIONS = (1, 1, 15, 15, 15)
-"""The revolutions after the onset at which an orbit without drag is matched to one with
-it, in turn: more give a more exact mean motion. They are whole ones, after which the
-effects of the eccentricity are the same."""
-
 
 _PASSES = 3
 """The times to find from where a place is seen, each from the lag of the one before."""
@@ -104,17 +94,6 @@ class View(NamedTuple):
         return (self.high + self.low) / 2
 
 
-def _wrap_half(angles: npt.ArrayLike) -> npt.NDArray:
-    """Wraps angles to [-180, 180) degrees."""
-    return (np.asarray(angles) + 180) % 360 - 180
-
-
-def _get_normals(track: Geocentric) -> npt.NDArray:
-    """Gets the unit normals of the orbit plane, to the left of the motion."""
-    normals = np.cross(track.position.m, track.velocity.m_per_s, axis=0)
-    return normals / np.linalg.norm(normals, axis=0)
-
-
 def release_orbit(orbit: AllOrbits, start: datetime) -> AllOrbits | None:
     """
     Gets the orbit that a satellite follows from a time as it does with a maneuver,
@@ -142,45 +121,10 @@ def release_orbit(orbit: AllOrbits, start: datetime) -> AllOrbits | None:
     )
     if follows:
         return flown
-    # match the position, plane, and mean motion of an orbit without drag
-    element = get_mean_elements(flown, start)
-    for revolutions in _FIT_REVOLUTIONS:
-        seconds = revolutions * element.get_nodal_period_and_day()[0]
-        times = [start, shift_time(start, timedelta(seconds=seconds))]
-        tracks = [
-            item.get_orbit_track(times)
-            for item in (flown, GeneralPerturbationsOrbit(elements=[element]))
-        ]
-        if not np.all(
-            np.linalg.norm(tracks[0].position.m, axis=0) > EARTH_EQUATORIAL_RADIUS
-        ):
-            return None
-        normals = [_get_normals(track) for track in tracks]
-        tilts = [np.degrees(np.arccos(normal[2, 0])) for normal in normals]
-        nodes = [
-            np.degrees(np.arctan2(normal[0, 0], -normal[1, 0])) for normal in normals
-        ]
-        ahead = _wrap_half(
-            np.subtract(
-                *(
-                    compute_argument_of_latitude(
-                        track.position.m, track.velocity.m_per_s
-                    )
-                    for track in tracks
-                )
-            )
-        )
-        element = element.model_copy(
-            update={
-                "inclination": element.inclination + float(tilts[0] - tilts[1]),
-                "ra_of_asc_node": wrap_degrees(
-                    element.ra_of_asc_node + float(nodes[0] - nodes[1])
-                ),
-                "mean_anomaly": wrap_degrees(element.mean_anomaly + float(ahead[0])),
-                "mean_motion": element.mean_motion
-                + float(_wrap_half(ahead[1] - ahead[0])) / seconds,
-            }
-        )
+    try:
+        element = get_mean_elements(flown, start)
+    except OrbitError:
+        return None
     return GeneralPerturbationsOrbit(elements=[element], remove_drag=True)
 
 
@@ -379,7 +323,7 @@ def _get_edges(
     rate = 2 * math.pi / element.get_nodal_period_and_day()[0]
     longitudes, latitudes = _project_view(instrument, track)
     rotation = itrs.rotation_at(track.t)
-    normals = np.einsum("ij...,j...->i...", rotation, _get_normals(track))
+    normals = np.einsum("ij...,j...->i...", rotation, get_normals(track))
     below = np.einsum("ij...,j...->i...", rotation, track.position.m)
     below = below / np.linalg.norm(below, axis=0)
     edges: list[_Edges | None] = []
