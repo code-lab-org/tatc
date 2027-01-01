@@ -148,7 +148,8 @@ Failures
    :no-members:
 
 .. autoclass:: tatc.tradespace.FailureModel
-   :members: life_of, holds_launches, is_random
+   :members: life_of, launch_delay_of, production_delay_of, holds_launches,
+      delays_production, is_random
 
 .. autoclass:: tatc.tradespace.missions.failures.Lifetime
    :members: survival, hazard, cumulative_hazard, sample, from_uniform, dimensions, stressed
@@ -162,7 +163,7 @@ Failures
 .. autoclass:: tatc.tradespace.PiecewiseLifetime
 
 .. autoclass:: tatc.tradespace.RestorationPolicy
-   :members: orbit_spares_of, ground_spares_of
+   :members: orbit_spares_of, ground_spares_of, resupply_of
 
 Delays
 ======
@@ -189,7 +190,7 @@ Spares
    :members: plane_failures, failures
 
 .. autoclass:: tatc.tradespace.SparesPolicy
-   :members: launch_size
+   :members: launch_size, most_spares
 
 .. autoclass:: tatc.tradespace.SparesCost
    :members: price_launch
@@ -205,8 +206,9 @@ Spares
 
 .. autoclass:: tatc.tradespace.SparesMetrics
    :members: plane_stock, parking_stock, drifting_stock, plane_fill_rate,
-      parking_fill_rate, total_fill_rate, lead_time, manufacturing, holding,
-      launch, maneuvering, cost, metrics
+      parking_fill_rate, total_fill_rate, lead_time, plane_shortage,
+      availability, parking_outage, manufacturing, holding, launch,
+      maneuvering, cost, metrics
 
 .. autofunction:: tatc.tradespace.spares_space
 
@@ -227,6 +229,8 @@ Missions
 .. autoclass:: tatc.tradespace.missions.mission.Restoration
 
 .. autoclass:: tatc.tradespace.missions.mission.Move
+
+.. autoclass:: tatc.tradespace.missions.resupply.Resupply
 
 .. autofunction:: tatc.tradespace.missions.mission.evaluate_phases
 

@@ -45,6 +45,13 @@ class _Policy:
     years: float = 1.0
 
 
+@dataclasses.dataclass(frozen=True)
+class _Plan:
+    """A plan with a policy."""
+
+    policy: _Policy = _Policy()
+
+
 class TestReferences(unittest.TestCase):
     """
     Unit tests for references to the values of designs.
@@ -125,6 +132,16 @@ class TestConfigure(unittest.TestCase):
     Unit tests for dataclasses configured from the values of designs.
     """
 
+    def test_choice_of_values(self):
+        """A field has the value of the branch of a choice, of numbers or others."""
+        space = DesignSpace(years=Choice(short=2.0, long=9.0))
+        found = [configure(_Policy(), design).years for design in space.enumerate()]
+        self.assertEqual(found, [2.0, 9.0])
+        policy = _Policy(spares=5)
+        space = DesignSpace(policy=Choice(none=None, some=policy))
+        found = [configure(_Plan(), design).policy for design in space.enumerate()]
+        self.assertEqual(found, [None, policy])
+
     def test_design(self):
         """A dataclass is configured from a design, or a view of its values."""
         design = DesignSpace(spares=Integer(1, 2), other=Integer(0, 1)).enumerate()[-1]
@@ -132,6 +149,10 @@ class TestConfigure(unittest.TestCase):
         self.assertEqual(configure(_Policy(), design.values), _Policy(spares=2))
         self.assertEqual(configure(_Policy(), design, years=2.0).years, 2.0)
         self.assertEqual(configure(_Policy(), {"spares": 3}), _Policy(spares=3))
+        # a field that is a dataclass, from a group of values
+        (nested,) = DesignSpace(policy=DesignSpace(spares=4)).enumerate()
+        plan = _Plan(_Policy(years=7.0))
+        self.assertEqual(configure(plan, nested), _Plan(_Policy(spares=4, years=7.0)))
         with self.assertRaisesRegex(TypeError, "values of a design"):
             configure(_Policy(), 3)
         with self.assertRaisesRegex(TypeError, "dataclass instance"):

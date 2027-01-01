@@ -62,6 +62,41 @@ class TestDelays(unittest.TestCase):
     Tests the distributions of delays.
     """
 
+    def test_by_type(self):
+        """Launches and satellites of one type may be late."""
+        deployment = DeploymentSchedule(years=5).plan(
+            {"old": _layout(), "new": _layout()}, policy=FLY_ON
+        )
+        model = FailureModel(launch_delay_years={"old": 0.0, "new": 1.5})
+        self.assertTrue(model.holds_launches and model.is_random)
+        history = deployment.simulate(model, 0)
+        self.assertEqual(
+            {launch.kind: launch.late for launch in history.launches},
+            {"old": 0.0, "new": 1.5},
+        )
+        none = FailureModel(
+            launch_delay_years={"old": 0.0}, production_delay_years={"old": 0.0}
+        )
+        self.assertFalse(none.holds_launches or none.is_random)
+        with self.assertRaises(ValueError):
+            none.launch_delay_of("new")
+        with self.assertRaises(ValueError):
+            FailureModel(launch_delay_years={"old": -1.0})
+        # a satellite of each type fails at once, and another is produced
+        policy = RestorationPolicy(detection_years=0.0)
+        deployment = DeploymentSchedule(years=5).plan(
+            {"old": _layout(), "new": _layout()}, policy=policy
+        )
+        model = FailureModel(
+            ExponentialLifetime(0.5), production_delay_years={"old": 0.0, "new": 0.25}
+        )
+        history = deployment.simulate(model, 1)
+        years = {"old": 0.0, "new": 0.25}
+        made = [b for b in history.production if b.purpose == "restoration"]
+        self.assertEqual({batch.kind for batch in made}, {"old", "new"})
+        for batch in made:
+            self.assertAlmostEqual(batch.end - batch.begin, years[batch.kind])
+
     def test_distributions(self):
         """Delays follow their distributions, whose means they give."""
         uniform = (np.arange(20_000) + 0.5) / 20_000

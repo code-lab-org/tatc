@@ -61,6 +61,7 @@ from .mission import Capability, Decision, MissionHistory, Phase
 from ..processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .respacing import PlaneSpacing
+from .resupply import ParkingOrbit, check_orders, plan_parking
 from .transfers import MissionTransfers, TransferPlanner, check_transfers
 from ..values import Values
 
@@ -262,6 +263,9 @@ class Deployment:
     spacing: PlaneSpacing | None = field(default=None, repr=False, compare=False)
     """PlaneSpacing | None: The places of the satellites left in a plane after
     others fail, if they move (see `RestorationPolicy.respacings`)."""
+    parking: list[ParkingOrbit] = field(default_factory=list, repr=False, compare=False)
+    """list[ParkingOrbit]: The parking orbits of spares, those of each type of satellite
+    in turn (see `RestorationPolicy.resupply`)."""
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -864,10 +868,13 @@ class DeploymentSchedule:
                 the layouts, if no satellites are planned, if the spares of
                 the policy lack a type of the layouts, if transfers or
                 respacings lack the satellites, windows, or delta-v that they
-                need, or if satellites to respace are not evenly spaced.
+                need, if satellites to respace are not evenly spaced, or if the
+                parking orbits of the policy lack the satellites of a capability, or
+                planes of one inclination and near-circular orbits for each type.
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`), or cannot reach its place, or move
-                along its plane as a spare or to respace it.
+                along its plane as a spare or to respace it, if an order of spares
+                exceeds a launch, or if parking orbits do not drift.
         """
         policy = RestorationPolicy() if policy is None else policy
         stages = tuple(stages)
@@ -944,6 +951,20 @@ class DeploymentSchedule:
             )
         # each type's planes produced on its line from the end of its development
         manifest = _Manifest(deployment, deployment.production)
+        if policy.resupply is not None:
+            for index, plane in enumerate(deployment.planes):
+                if plane.satellites > 0:
+                    check_orders(
+                        policy.resupply_of(plane.kind),
+                        index,
+                        plane.satellites,
+                        manifest.capacity(index),
+                    )
+            deployment.parking = plan_parking(
+                {name: policy.resupply_of(name) for name in fleets},
+                deployment.planes,
+                capability,
+            )
         deployment.launches.extend(manifest.deploy(produced, 0.0))
         deployment.production.sort(key=lambda batch: batch.begin)
         deployment.launches.sort(key=lambda launch: (launch.time, launch.plane))

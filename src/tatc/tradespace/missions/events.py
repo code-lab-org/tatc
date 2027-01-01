@@ -211,6 +211,10 @@ class Launch:
     the injection orbit to its place (see `MissionTransfers`), or none for
     satellites launched directly to their places, and for launches of
     restorations and spares."""
+    parking: int | None = None
+    """int | None: The parking orbit to which it carries spares (its index, see
+    `RestorationPolicy.resupply`), for the planes of the type of its plane, which is
+    then the first of these, or `None` for a launch to its plane."""
 
     @property
     def places(self) -> list[tuple[int, int]]:

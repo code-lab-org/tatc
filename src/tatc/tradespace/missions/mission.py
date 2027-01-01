@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from .cashflows import Economics
     from .cost import CostEstimate, CostModel
     from .deployment import Deployment, DeploymentSchedule
+    from .resupply import Resupply
     from .plans import Failures
     from ...sizing import OrbitTransfer
     from ..processes import Paths
@@ -295,6 +296,13 @@ class MissionHistory:
     transits: list[tuple[float, float, int]] = field(default_factory=list)
     """list: The intervals in which satellites transfer from their launch to
     their places without operating, and their number."""
+    resupplies: list[Resupply] = field(default_factory=list)
+    """list[Resupply]: The orders of spares that parking orbits sent to planes (see
+    `RestorationPolicy.resupply`)."""
+    stocks: list[tuple[float, float, int, int]] = field(default_factory=list)
+    """list: The intervals in which the spares of each parking orbit are constant, from
+    the first launch of its type: its index, and their number (also among those
+    `parked`)."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -516,7 +524,10 @@ class MissionHistory:
         restorations (`restorations`), the spares used (`spares used`), the
         mean time from failure to restoration (`restoration years`, `NaN`
         without restorations), the moves of satellites along their planes
-        (`respacings`, if the policy has any), and the availability of the
+        (`respacings`, if the policy has any), the orders of spares that parking
+        orbits sent to planes (`resupplies`) and the share of the time for which a
+        parking orbit has none (`parking outage`, both if the policy has any, see
+        `RestorationPolicy.resupply`), and the availability of the
         satellites
         (`availability`: their years of operation, as a share of those
         possible from the times for which the launches that deploy them were
@@ -564,6 +575,11 @@ class MissionHistory:
         }
         if self.deployment.policy.respacings > 0:
             metrics["respacings"] = float(self.respacings)
+        if self.deployment.parking:
+            metrics["resupplies"] = float(len(self.resupplies))
+            held = sum(stop - start for start, stop, *_ in self.stocks)
+            empty = sum(stop - start for start, stop, _, n in self.stocks if n == 0)
+            metrics["parking outage"] = empty / held if held > 0 else math.nan
         if self.deployment.stages:
             metrics["stages deployed"] = float(
                 sum(time is not None for time in self.decided)
