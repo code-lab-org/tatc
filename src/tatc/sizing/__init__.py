@@ -33,6 +33,7 @@ from .eclipses import (
 from .loads import DutyCycles, LoadItem, PowerBudget
 from .orbits import LIFETIME_HORIZON, MAX_ECCENTRICITY, OrbitError
 from .phasing import compute_drag_phasing_time
+from .plane_changes import plan_plane_change
 from .power import (
     SOLAR_IRRADIANCE,
     ArrayOrientation,
@@ -57,6 +58,7 @@ from .transfers import (
     OrbitManeuver,
     OrbitTransfer,
     get_argument_of_latitude,
+    get_mean_elements,
     plan_launch_transfers,
     plan_transfer,
     plan_transfer_to,
@@ -103,7 +105,9 @@ __all__ = [
     "OrbitManeuver",
     "OrbitTransfer",
     "get_argument_of_latitude",
+    "get_mean_elements",
     "plan_launch_transfers",
+    "plan_plane_change",
     "plan_transfer",
     "plan_transfer_to",
 ]

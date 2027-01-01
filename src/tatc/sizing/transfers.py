@@ -66,7 +66,7 @@ class OrbitManeuver(BaseModel):
     """
     A maneuver of a transfer (see `OrbitTransfer`): a Hohmann transfer of two
     burns, at its start and its end (or a burn that only changes the
-    inclination), or a spiral of continuous thrust from its start to its end.
+    plane), or a spiral of continuous thrust from its start to its end.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -82,6 +82,11 @@ class OrbitManeuver(BaseModel):
     )
     inclination_change: float = Field(
         0.0, description="The change of the inclination (degrees)."
+    )
+    node_change: float = Field(
+        0.0,
+        description="The change of the right ascension of the ascending node "
+        + "(degrees) by the burn itself (see `plan_plane_change`), not by a drift.",
     )
 
 
@@ -450,6 +455,38 @@ class _Problem:
         return found[1]
 
 
+@lru_cache(maxsize=16_384)
+def _find_plan(
+    problem: _Problem, lowest: float, delta_v: float | None, seconds: float | None
+) -> _Plan | None:
+    """
+    Finds the plan of a transfer within limits (see `plan_transfer`), kept as many
+    satellites, or one of them at many times, make the same transfer.
+    """
+
+    def feasible(plan: _Plan) -> bool:
+        return (delta_v is None or plan.delta_v <= delta_v + _TOLERANCE) and (
+            seconds is None or plan.duration <= seconds + _TOLERANCE
+        )
+
+    def order(plan: _Plan) -> tuple[float, float]:
+        if seconds is None:
+            return plan.duration, plan.delta_v
+        return round(plan.delta_v, 6), plan.duration
+
+    if (problem.node is None and problem.phase is None) or (
+        delta_v is None and seconds is None
+    ):
+        plan = problem.plan(problem.initial)
+        if plan is None:
+            raise ValueError(
+                "a drift in the initial orbit does not reach the changes of the "
+                "node and phase: give the most delta_v or duration of the transfer"
+            )
+        return plan if feasible(plan) else None
+    return problem.search(lowest, feasible, order)
+
+
 def _get_active_elements(
     orbit: GeneralPerturbationsOrbit, start: datetime
 ) -> tuple[list[GeneralPerturbationsElements], list[datetime]]:
@@ -742,30 +779,7 @@ def plan_transfer(
         acceleration=acceleration,
         steps=steps,
     )
-
-    def feasible(plan: _Plan) -> bool:
-        return (delta_v is None or plan.delta_v <= delta_v + _TOLERANCE) and (
-            seconds is None or plan.duration <= seconds + _TOLERANCE
-        )
-
-    def order(plan: _Plan) -> tuple[float, float]:
-        if seconds is None:
-            return plan.duration, plan.delta_v
-        return round(plan.delta_v, 6), plan.duration
-
-    if (node_change is None and phase_change is None) or (
-        delta_v is None and seconds is None
-    ):
-        plan = problem.plan(initial)
-        if plan is None:
-            raise ValueError(
-                "a drift in the initial orbit does not reach the changes of the "
-                "node and phase: give the most delta_v or duration of the transfer"
-            )
-        if not feasible(plan):
-            plan = None
-    else:
-        plan = problem.search(EARTH_MEAN_RADIUS + min_altitude, feasible, order)
+    plan = _find_plan(problem, EARTH_MEAN_RADIUS + min_altitude, delta_v, seconds)
     if plan is None:
         raise ValueError(
             "no transfer reaches the final orbit and the changes of the node and "
@@ -780,6 +794,26 @@ plane of its place, which it reaches by drifting to its position alone (see
 `plan_transfer_to`)."""
 
 
+def get_mean_elements(orbit: AllOrbits, time: datetime) -> GeneralPerturbationsElements:
+    """
+    Gets the mean elements of an orbit at a time, without drag, whose epoch is that
+    time, such as to define places in a constellation relative to a satellite.
+
+    Args:
+        orbit (AllOrbits): The orbit.
+        time (datetime.datetime): The time.
+
+    Returns:
+        GeneralPerturbationsElements: the elements
+
+    Raises:
+        ValueError: If the time has no time zone.
+    """
+    check_aware("time", time)
+    elements, _ = _get_active_elements(orbit.to_gp_orbit(), time)
+    return _propagate(elements[-1], time)
+
+
 def _get_place(
     orbit: AllOrbits, time: datetime
 ) -> tuple[GeneralPerturbationsElements, float]:
@@ -787,8 +821,7 @@ def _get_place(
     Gets the elements of an orbit (without drag) at a time, and its argument of
     latitude (degrees).
     """
-    elements, _ = _get_active_elements(orbit.to_gp_orbit(), time)
-    element = _propagate(elements[-1], time)
+    element = get_mean_elements(orbit, time)
     return element, element.arg_of_pericenter + element.mean_anomaly
 
 
@@ -808,7 +841,6 @@ def get_argument_of_latitude(orbit: AllOrbits, time: datetime) -> float:
     Raises:
         ValueError: If the time has no time zone.
     """
-    check_aware("time", time)
     return wrap_degrees(_get_place(orbit, time)[1])
 
 

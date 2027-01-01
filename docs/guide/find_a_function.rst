@@ -193,6 +193,9 @@ Mission Design and Trade Studies
    * - Should the satellites left in a plane spread out after one fails, and how long does it take?
      - :py:obj:`~tatc.tradespace.RestorationPolicy` (its `respacings`), :py:obj:`~tatc.tradespace.MissionTransfers` (its `delta_v`), :py:obj:`~tatc.sizing.compute_drag_phasing_time`
      - :doc:`/validation/orbits/ValidatePhasingFlock`
+   * - Which satellites should maneuver to see more of a storm or a fire, when, and for how much propellant?
+     - :py:obj:`~tatc.tradespace.ManeuverPlanner`, :py:obj:`~tatc.tradespace.ManeuverPlan`
+     - :doc:`/validation/coverage/ValidateManeuversStorms`
    * - How much mass and power with margins, and with loads by activity?
      - :py:obj:`~tatc.sizing.SpacecraftSizing`, :py:obj:`~tatc.sizing.MassBudget`, :py:obj:`~tatc.sizing.PowerBudget`
      - :doc:`/examples/sizing/SizeSpacecraft`

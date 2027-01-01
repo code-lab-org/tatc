@@ -289,6 +289,44 @@ class TestCoverageAnalysis(IssConstellationTestCase):
                     )
                     np.testing.assert_allclose(angle, 50, atol=1e-3)
 
+    def test_collect_observations_min_elevation_angle(self):
+        """
+        Test that a minimum elevation angle limits the periods of observations
+        within a wide field of regard, as a narrower field of regard would.
+        """
+        start = datetime(2022, 6, 1, tzinfo=timezone.utc)
+        end = start + timedelta(days=1)
+        points = [ShapelyPoint(30, 0), ShapelyPoint(30, 50)]
+        satellite = self.satellite.model_copy(
+            update={"instruments": [Instrument(name="Wide", field_of_regard=180)]}
+        )
+        every = collect_observations(points, satellite, start, end)
+        limited = collect_observations(
+            points, satellite, start, end, min_elevation_angle=25
+        )
+        self.assertGreater(len(limited), 0)
+        self.assertLess(len(limited), len(every))
+        track = self.satellite.orbit.to_gp_orbit()
+        for row in limited.itertuples():
+            target = wgs84.latlon(row.geometry.y, row.geometry.x)
+            for time in (row.start, row.end):
+                position = track.get_orbit_track(time.to_pydatetime())
+                altitude = (position - target.at(position.t)).altaz()[0].degrees
+                self.assertAlmostEqual(float(altitude), 25, delta=0.05)
+        # (without effect on a field of regard that is narrower)
+        narrow = self.satellite.model_copy(
+            update={"instruments": [Instrument(name="Narrow", field_of_regard=40)]}
+        )
+        pd.testing.assert_frame_equal(
+            collect_observations(points, narrow, start, end),
+            collect_observations(points, narrow, start, end, min_elevation_angle=20),
+        )
+        for angle in (-1, 91):
+            with self.assertRaisesRegex(ValueError, "min_elevation_angle"):
+                collect_observations(
+                    points, satellite, start, end, min_elevation_angle=angle
+                )
+
     def test_get_orbit_track_repeated(self):
         """
         Test that the orbit track has the Earth-fixed position and velocity
