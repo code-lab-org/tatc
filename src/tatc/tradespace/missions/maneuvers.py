@@ -1,7 +1,7 @@
 """
 Maneuvers of satellites chosen for the observation of events, such as storms and
 fires: which satellites move along their orbits (or to other orbit planes), when,
-and by how much, to observe the most with a limited velocity.
+and by how much, to observe the most with a limited delta-v.
 
 At each of a sequence of times of decision, each satellite stays at its place or
 moves to another, as in the multi-stage constellation reconfiguration problem of
@@ -71,7 +71,7 @@ class _Move(NamedTuple):
 
     @property
     def delta_v(self) -> float:
-        """float: The velocity (meters per second)."""
+        """float: The delta-v (meters per second)."""
         return sum(maneuver.delta_v for maneuver in self.maneuvers)
 
 
@@ -102,7 +102,7 @@ class ManeuverPlan:
 
     @property
     def delta_v(self) -> pd.Series:
-        """pandas.Series: The velocity (meters per second) of each satellite."""
+        """pandas.Series: The delta-v (meters per second) of each satellite."""
         return (
             self.maneuvers.groupby("satellite")["delta_v"]
             .sum()
@@ -204,7 +204,7 @@ class _Places:
     ) -> _Move | None:
         """
         Moves the satellite, in an orbit at (or near) a place, to another place by a
-        deadline, for the least velocity, or returns `None` if it cannot: first to
+        deadline, for the least delta-v, or returns `None` if it cannot: first to
         its plane, by one burn, and then along it, by a drift.
         """
         maneuvers: list[OrbitManeuver] = []
@@ -259,12 +259,13 @@ def _wrap_half(angle: float) -> float:
 class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     """
     Chooses the maneuvers of satellites that observe the most of events with a
-    limited velocity: which satellites move, when, and to where.
+    limited delta-v (the change of velocity that their propulsion provides): which
+    satellites move, when, and to where.
 
     At each time of `decisions`, each satellite stays at its place or moves to
     another: one of a number of `phases` evenly spaced along its orbit and, with
     `plane_changes`, in other orbit planes. A move along the orbit takes the least
-    velocity that arrives by the next decision (or within `move_time`), at an
+    delta-v that arrives by the next decision (or within `move_time`), at an
     altitude where the satellite drifts ahead or behind (see `plan_transfer`). A
     move to another plane first takes one burn where the planes cross (see
     `plan_plane_change`), which is far more costly. Satellites observe throughout,
@@ -288,9 +289,9 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
 
     The moves of each satellite are the best for it given those of the others, which
     are chosen in turn until none improves, and again after random changes (each way
-    to a place is kept only if no other takes less velocity for more value). Such a
+    to a place is kept only if no other takes less delta-v for more value). Such a
     plan may not be the best of all, but it is never of less value
-    than that without maneuvers. Of plans of one value, it has the least velocity.
+    than that without maneuvers. Of plans of one value, it has the least delta-v.
 
     A satellite that drifts higher sees farther with the same instrument, and a plan
     for the time in view may choose this for its oblique views near the horizon. Give
@@ -303,7 +304,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     then, without the maneuvers planned for later (the elements of
     `get_mean_elements` at that time).
 
-    A planner keeps the observations of each move, to plan for several velocities.
+    A planner keeps the observations of each move, to plan for several budgets.
     The first plan takes the most time: some hundredths of a second for each move of
     a satellite between two places at a decision, whose number grows with the square
     of the number of places (with 12 phases and 8 decisions, about a thousand for each
@@ -458,7 +459,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             _Places(satellite, self.times[0], phases, change)
             for satellite, change in zip(self.satellites, changes)
         ]
-        # the velocity (NaN until known) and row (-1 until known) of each move
+        # the delta-v (NaN until known) and row (-1 until known) of each move
         shapes = [(len(lengths), len(places), len(places)) for places in self._places]
         self._costs = [np.full(shape, np.nan) for shape in shapes if not instant]
         self._rows = [np.full(shape, -1) for shape in shapes if not instant]
@@ -472,10 +473,10 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
         seed: int = 0,
     ) -> ManeuverPlan:
         """
-        Plans the maneuvers of the satellites within a velocity.
+        Plans the maneuvers of the satellites within a delta-v budget.
 
         Args:
-            delta_v (float | Mapping[str, float]): The most velocity (meters per
+            delta_v (float | Mapping[str, float]): The most delta-v (meters per
                 second) of each satellite, or that of each by its name (those not
                 named do not move).
             restarts (int): The number of times to change the best moves found at
@@ -486,8 +487,8 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             ManeuverPlan: the plan
 
         Raises:
-            ValueError: If a velocity or the number of restarts is negative, or a
-                velocity is that of an unknown satellite.
+            ValueError: If a delta-v or the number of restarts is negative, or a
+                delta-v is that of an unknown satellite.
         """
         names = [satellite.name for satellite in self.satellites]
         if isinstance(delta_v, Mapping):
@@ -550,7 +551,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     def _get_moves(self, index: int, budget: float) -> list[Layer]:
         """
         Gets the moves of a satellite between places that it can reach within a
-        velocity, and plans and observes those not yet known.
+        delta-v, and plans and observes those not yet known.
         """
         places = self._places[index]
         spent = np.full(len(places), np.inf)
@@ -588,7 +589,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     def _get_jumps(self, index: int) -> list[Layer]:
         """
         Gets the moves of a satellite that is at once at the places to which it
-        moves: the velocity to the plane, and that along it.
+        moves: the delta-v to the plane, and that along it.
         """
         if self._jumps is None:
             self._jumps = [self._build_jumps(places) for places in self._places]

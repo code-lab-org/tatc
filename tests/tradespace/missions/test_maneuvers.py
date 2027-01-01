@@ -115,7 +115,7 @@ class TestManeuverPlanner(unittest.TestCase):
         cls.plan = cls.planner.plan(200)
 
     def test_improves(self):
-        """Maneuvers observe the storm for longer, within their velocity."""
+        """Maneuvers observe the storm for longer, within their delta-v budget."""
         plan = self.plan
         self.assertGreater(plan.value, 1.2 * plan.baseline)
         self.assertGreater(plan.baseline, 0)
@@ -190,8 +190,8 @@ class TestManeuverPlanner(unittest.TestCase):
         # (the plan's orbits, one move after another, give what the moves do)
         self.assertAlmostEqual(planner.plan(budget).value / value, 1, delta=0.02)
 
-    def test_velocity(self):
-        """More velocity does no worse, and none leaves the satellites in place."""
+    def test_delta_v(self):
+        """More delta-v does no worse, and none leaves the satellites in place."""
         values = [self.planner.plan(budget).value for budget in (0, 30, 80, 200)]
         self.assertEqual(sorted(values), values)
         still = self.planner.plan(0)
@@ -200,8 +200,8 @@ class TestManeuverPlanner(unittest.TestCase):
         self.assertEqual(len(still.satellites), 2)
         self.assertTrue((still.delta_v == 0).all())
 
-    def test_velocity_by_name(self):
-        """Only satellites with a velocity move."""
+    def test_delta_v_by_name(self):
+        """Only satellites with a delta-v budget move."""
         plan = self.planner.plan({"S1": 200})
         self.assertEqual(set(plan.maneuvers["satellite"]), {"S1"})
         self.assertEqual(plan.delta_v["S0"], 0)
@@ -232,7 +232,7 @@ class TestManeuverPlanner(unittest.TestCase):
         self.assertTrue(plan.maneuvers.empty)
 
     def test_plane_changes(self):
-        """Satellites also change planes, if that is worth the velocity."""
+        """Satellites also change planes, if that is worth the delta-v."""
         satellite = _satellites(1, inclination=20)
         events = _storm()
         events = events.set_geometry([Point(-70, 28)] * 5, crs="EPSG:4326")
@@ -537,7 +537,7 @@ class TestFindPath(unittest.TestCase):
     """
 
     def test_random(self):
-        """The best path within a velocity is that of an exhaustive search."""
+        """The best path within a delta-v budget is that of an exhaustive search."""
         rng = np.random.default_rng(1)
         for once in (False, True):
             for _ in range(20):
@@ -569,8 +569,8 @@ class TestFindPath(unittest.TestCase):
                 # (nearly the best, if an event counts once)
                 self.assertGreaterEqual(value, (0.9 if once else 1 - 1e-9) * best)
 
-    def test_least_velocity(self):
-        """Of paths of one value, that of the least velocity is found."""
+    def test_least_delta_v(self):
+        """Of paths of one value, that of the least delta-v is found."""
         costs = np.array([[0.0, 5.0], [5.0, 0.0]])
         layer = Layer(costs, np.array([[0, 1], [1, 1]]))
         self.assertEqual(find_path([layer], np.array([1.0, 1.0]), 9, None), [0])
@@ -578,7 +578,7 @@ class TestFindPath(unittest.TestCase):
         self.assertEqual(find_path([layer], np.array([1.0, 2.0]), 4, None), [0])
 
     def test_keep_efficient(self):
-        """Ways of more velocity are kept for more value, to a most number."""
+        """Ways of more delta-v are kept for more value, to a most number."""
         kept = keep_efficient(np.array([3.0, 1, 2, 2]), np.array([5.0, 2, 2, 4]))
         self.assertEqual(kept.tolist(), [1, 3, 0])
         kept = keep_efficient(np.arange(500.0), np.arange(500.0))

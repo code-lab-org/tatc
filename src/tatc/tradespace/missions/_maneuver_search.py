@@ -26,10 +26,10 @@ ManeuverObjective = Literal["time", "events", "looks"]
 """What the maneuvers of satellites are chosen for (see `ManeuverPlanner`)."""
 
 TOLERANCE = 1e-6
-"""The tolerance of a velocity (meters per second) and of a value, for rounding."""
+"""The tolerance of a delta-v (meters per second) and of a value, for rounding."""
 
 _MOST_LABELS = 64
-"""The most ways to reach a place that a search keeps, of more velocity for more
+"""The most ways to reach a place that a search keeps, of more delta-v for more
 value."""
 
 _BLOCK = 60
@@ -43,7 +43,7 @@ before and after a period, to see them as they are and not as the period cuts th
 class Layer(NamedTuple):
     """
     The moves of a satellite at a decision, between each two of its places: their
-    velocities (infinite if not possible) and the rows of what it observes until
+    delta-v (infinite if not possible) and the rows of what it observes until
     the next decision (see `Coverage`).
     """
 
@@ -257,7 +257,7 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
 
 def keep_efficient(costs: np.ndarray, values: np.ndarray) -> np.ndarray:
     """
-    Gets the indices of the ways to a place that no other reaches for less velocity
+    Gets the indices of the ways to a place that no other reaches for less delta-v
     and at least as much value, in order of their costs, thinned to `_MOST_LABELS`.
     """
     order = np.lexsort((-values, costs))
@@ -278,12 +278,12 @@ def find_path(
 ) -> list[int]:
     """
     Finds the places of a satellite after each decision that are worth the most
-    within its velocity, and of these, those of the least velocity.
+    within its delta-v budget, and of these, those of the least delta-v.
 
     Args:
         layers (Sequence[Layer]): The moves at each decision.
         worth (numpy.ndarray): The value of each row of observations.
-        budget (float): The most velocity.
+        budget (float): The most delta-v.
         seen (tuple | None): Which events each row observes, and the value of
             each, if an event counts once however often the satellite observes it.
 
@@ -331,8 +331,8 @@ def find_path(
 
 def is_better(new: tuple[float, float], old: tuple[float, float]) -> bool:
     """
-    Gets whether a value and velocity (negative) are better: of more value, or of
-    the same for less velocity.
+    Gets whether a value and delta-v (negative) are better: of more value, or of
+    the same for less delta-v.
     """
     if abs(new[0] - old[0]) > TOLERANCE:
         return new[0] > old[0]
@@ -349,7 +349,7 @@ class Search:
     Args:
         coverage (Coverage): What each row of observations covers.
         layers (list[list[Layer]]): The moves of each satellite at each decision.
-        budgets (list[float]): The most velocity of each satellite.
+        budgets (list[float]): The most delta-v of each satellite.
     """
 
     def __init__(
@@ -378,7 +378,7 @@ class Search:
         )
 
     def measure(self, index: int, path: list[int]) -> tuple[np.ndarray, float]:
-        """Gets how often a path covers each atom, and its velocity."""
+        """Gets how often a path covers each atom, and its delta-v."""
         moves = list(zip(self.layers[index], zip([0, *path[:-1]], path)))
         counts = self.coverage.count(
             np.array([layer.rows[move] for layer, move in moves])
@@ -390,7 +390,7 @@ class Search:
     ) -> tuple[tuple[float, float], list[list[int]]]:
         """
         Improves the paths of the satellites in turn, in an order, until none does,
-        returning the value and velocity (negative) of the paths, and the paths.
+        returning the value and delta-v (negative) of the paths, and the paths.
         """
         paths = list(paths)
         measures = [self.measure(k, path) for k, path in enumerate(paths)]

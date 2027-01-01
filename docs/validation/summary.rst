@@ -291,7 +291,7 @@ Coverage Analyses
    * - Maneuvers for events (`ManeuverPlanner`, `plan_plane_change`)
      - Published studies of the reconfiguration of constellations for Hurricane Harvey and 100 tropical cyclones, by
        moves at once; tracks of 100 other storms (IBTrACS)
-     - Changes of plane take the published velocities within 1 m/s; the plan for Harvey is worth 1,737 with one stage
+     - Changes of plane need the published delta-v, within 1 m/s; the plan for Harvey is worth 1,737 with one stage
        (published optimum: 1,736) and 1,869 with eight (published: 1,963); mean gains over the storms in six cases are 3%
        to 8% above those published, each within a standard error. By moves that take time, 200 m/s for each satellite
        gives a mean gain of 331% in the time in view, given the whole track in advance (not compared with flight data)

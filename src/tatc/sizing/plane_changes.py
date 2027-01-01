@@ -79,7 +79,7 @@ def plan_plane_change(
     where the two planes cross, which the satellite passes twice in each orbit: at
     the first of these from a start.
 
-    This takes much velocity: about 130 meters per second for each degree between
+    This needs much delta-v: about 130 meters per second for each degree between
     the planes in a low Earth orbit. Where there are weeks or months, a drift
     changes the node for far less (the `node_change` of `plan_transfer`).
 

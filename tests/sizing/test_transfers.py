@@ -602,7 +602,7 @@ class TestPlaneChange(unittest.TestCase):
     )
 
     def test_velocity(self):
-        """The velocity is that of Lee et al. (2025, arXiv 2401.11567, Table 8)."""
+        """The delta-v is that of Lee et al. (2025, arXiv 2401.11567, Table 8)."""
         for node, inclination, expected in (
             (5, 0, 453),
             (-5, 0, 453),
