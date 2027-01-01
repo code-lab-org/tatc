@@ -56,6 +56,11 @@ def _to_counts(name: str, values: Sequence[Any]) -> tuple[int, ...]:
     return tuple(int(value) for value in values)
 
 
+def _get_lowest(values: Sequence[float]) -> float:
+    """Gets the lowest of values, without those that are not known (NaN), if any is."""
+    return min((value for value in values if not math.isnan(value)), default=math.nan)
+
+
 @dataclass(frozen=True)
 class JointSupplyChain:
     """
@@ -149,7 +154,9 @@ class JointSparesPolicy:
         parking_levels (Sequence[int]): The most spares of each constellation in each
             parking orbit, with those ordered (in orders of its planes).
         launch_slots (int): The slots of a launch that are ordered at least, but for the
-            last order if it does not fit.
+            last order if it does not fit. The parking levels of all constellations take
+            as many at least, as a launch is otherwise ordered only once orders wait for
+            spares, if ever.
         parking_altitude (float): The altitude of the parking orbits (meters), at the
             inclination of the planes.
         parking_orbits (int): The parking orbits, equally spaced in right ascension.
@@ -230,7 +237,8 @@ class JointSparesMetrics:
         Gets the metrics as those of an evaluation (see `Study`): the total of each cost,
         the launches and how full they are, the lowest `availability` and fill rates of
         the constellations, and the metrics of each constellation with its index after
-        their names, such as `cost_0`.
+        their names, such as `cost_0`. A fill rate of a constellation without failures or
+        orders in a simulation is NaN, and is left out of the lowest.
 
         Returns:
             dict[str, float]: the metrics
@@ -240,7 +248,9 @@ class JointSparesMetrics:
             name: sum(metrics[name] for metrics in each)
             for name in ("cost", "manufacturing", "holding", "launch", "maneuvering")
         }
-        values |= {name: min(metrics[name] for metrics in each) for name in _LOWEST}
+        values |= {
+            name: _get_lowest([metrics[name] for metrics in each]) for name in _LOWEST
+        }
         values |= {f.name: getattr(self, f.name) for f in fields(self)[1:]}
         for index, metrics in enumerate(each):
             values |= {f"{name}_{index}": value for name, value in metrics.items()}
@@ -275,6 +285,13 @@ def _check(
             f"an order of a plane of {max(slots)} slots is a launch of its own: orders "
             + f"of less than the {policy.launch_slots} slots of a launch share it",
             violation=max(slots) - policy.launch_slots + 1,
+        )
+    held = sum(level * size for level, size in zip(policy.parking_levels, slots))
+    if held < policy.launch_slots:
+        raise Infeasible(
+            f"parking orbits with spares of at most {held} slots run out of them before "
+            + f"they lack the {policy.launch_slots} slots of a launch",
+            violation=policy.launch_slots - held,
         )
     return slots
 
@@ -440,7 +457,8 @@ def evaluate_joint_spares(
         ValueError: if there are not as many policies or costs as constellations, or spares
             fail in orbit.
         Infeasible: if a launch exceeds the launch capacity, an order of a plane fills a
-            launch by itself, or the parking orbits do not drift relative to the planes.
+            launch by itself, the parking levels take fewer slots than a launch, or the
+            parking orbits do not drift relative to the planes.
     """
     slots = _check(supply, policy, costs)
     if any(chain.spare_failure_rate > 0 for chain in supply.chains):
@@ -690,7 +708,8 @@ def simulate_joint_spares(
     Raises:
         ValueError: if there are not as many policies or costs as constellations.
         Infeasible: if a launch exceeds the launch capacity, an order of a plane fills a
-            launch by itself, or the parking orbits do not drift relative to the planes.
+            launch by itself, the parking levels take fewer slots than a launch, or the
+            parking orbits do not drift relative to the planes.
     """
     if years <= 0 or runs < 1 or (warmup_years is not None and warmup_years < 0):
         raise ValueError("give a positive duration, a warm-up, and runs")

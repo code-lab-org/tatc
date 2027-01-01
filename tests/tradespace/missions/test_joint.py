@@ -143,6 +143,7 @@ class TestJointSparesPolicy(unittest.TestCase):
                 (SUPPLY, configure(POLICY, reorders=[3, -22, 3]), COSTS, 0),
                 (SUPPLY, configure(POLICY, launch_slots=251), COSTS, 1),
                 (SUPPLY, configure(POLICY, launch_slots=20), COSTS, 1),
+                (SUPPLY, configure(POLICY, parking_levels=[4, 10, 6]), COSTS, 1),
                 (SUPPLY, configure(POLICY, parking_altitude=1200e3), COSTS, 1),
             ]:
                 with self.subTest(evaluate.__name__, policy=policy):
@@ -224,6 +225,19 @@ class TestCountOrders(unittest.TestCase):
 
 
 class TestEvaluateJointSpares(unittest.TestCase):
+    def test_parking_levels_of_a_launch(self):
+        """Parking orbits hold what a launch takes, or else run out of spares before
+        they order one."""
+        for levels, violation in ([4, 10, 6], 4), ([4, 10, 5], 24), ([8, 10, 6], 0):
+            policy = configure(POLICY, parking_levels=levels)
+            with self.subTest(levels):
+                if not violation:
+                    evaluate_joint_spares(SUPPLY, policy, COSTS, LAUNCH)
+                    continue
+                with self.assertRaisesRegex(Infeasible, "run out") as caught:
+                    evaluate_joint_spares(SUPPLY, policy, COSTS, LAUNCH)
+                self.assertEqual(caught.exception.violation, violation)
+
     def test_case_study(self):
         metrics = evaluate_joint_spares(SUPPLY, POLICY, COSTS, LAUNCH)
         # the study's fill rates of the planes, and costs of satellites and transfers
@@ -485,6 +499,30 @@ class TestSimulateJointSpares(unittest.TestCase):
         self.assertTrue(runs[0].equals(runs[1]))
         self.assertFalse(runs[0].equals(runs[2]))
 
+    def test_lowest_of_known(self):
+        """The lowest fill rates leave out constellations without failures, in whatever
+        order they are given."""
+        small = configure(
+            CHAINS[0], planes=1, satellites_per_plane=1, failure_rate=1e-6
+        )
+        for place in 0, 1:
+            chains = [CHAINS[0]]
+            chains.insert(place, small)
+            runs = simulate_joint_spares(
+                configure(SUPPLY, chains=chains, sizes=None),
+                JointSparesPolicy([5, 5], [3, 3], [50, 50], 244, 500e3),
+                COSTS[:2],
+                LAUNCH,
+                years=5,
+                runs=2,
+            )
+            for name in "plane_fill_rate", "parking_fill_rate":
+                with self.subTest(name, place=place):
+                    self.assertTrue(runs[f"{name}_{place}"].isna().all())
+                    known = runs[f"{name}_{1 - place}"]
+                    self.assertTrue(known.notna().all())
+                    self.assertEqual(list(runs[name]), list(known))
+
     def test_no_launch(self):
         metrics = simulate_joint_spares(
             SUPPLY, POLICY, COSTS, LAUNCH, years=1e-6, warmup_years=0, runs=1
@@ -492,6 +530,7 @@ class TestSimulateJointSpares(unittest.TestCase):
         self.assertEqual(metrics.launches[0], 0)
         self.assertEqual(metrics.launch[0], 0)
         self.assertTrue(math.isnan(metrics.launch_fill[0]))
+        self.assertTrue(math.isnan(metrics.plane_fill_rate[0]))
 
     def test_invalid(self):
         for kwargs in {"years": 0}, {"runs": 0}, {"warmup_years": -1}:
