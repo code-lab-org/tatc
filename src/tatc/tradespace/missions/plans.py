@@ -35,6 +35,7 @@ from .events import _per_type
 from .expectations import ExactExpectationsError, exact_expectations
 from .failures import FailureModel, RestorationPolicy
 from .histories import _history_statistics, evaluate_histories, summarize_histories
+from .propellant import PropellantSupply
 from .mission import Capability, Mission, MissionWindows
 from ..nodes import Infeasible
 from ..references import Reference, _number, configure, value_of
@@ -124,6 +125,10 @@ class _Sizing:
     lives: dict[Any, float]
     masses: dict[Any, float]
     columns: dict[str, float] | None
+    sized: dict[Any, list[tuple[Satellite, SizedSpacecraft]]] = dataclasses.field(
+        default_factory=dict
+    )
+    """The satellites of each type, each with its sizing, if sized."""
 
 
 def _agree(values: Sequence[float | None], name: str, kind: Any) -> float | None:
@@ -280,6 +285,14 @@ class MissionPlan:
         TRANSFERS = MissionTransfers(injection_altitude=500e3, launch_delta_v=200, observe=True)
         PLAN = MissionPlan(SCHEDULE, COST_MODEL, transfers=TRANSFERS, window_years=0.1)
 
+    By default, satellites operate until they fail or are replaced. With `propellant`
+    (see `PropellantSupply`), they also stop once they have used theirs, such as that
+    for which they are sized, against the drag of a solar cycle stronger than planned::
+
+        PLAN = MissionPlan(
+            SCHEDULE, COST_MODEL, sizing=SIZING, propellant=PropellantSupply(spread=0.3)
+        )
+
     The growth of the costs of the components of the cost model (see
     `Component`) is drawn from scores that are values of the design (such as
     a group of `risk_space`), shared by designs that share components::
@@ -330,6 +343,8 @@ class MissionPlan:
             observations.
         transfers (MissionTransfers | Reference | None): The transfers of the
             satellites between orbits, or `None` to launch them to their places.
+        propellant (PropellantSupply | Reference | None): The propellant of the
+            satellites, if it limits their lives.
     """
 
     schedule: DeploymentSchedule | Reference
@@ -345,6 +360,7 @@ class MissionPlan:
     income: Sequence[Income] | Reference = ()
     window_years: float | Reference | None = None
     transfers: MissionTransfers | Reference | None = None
+    propellant: PropellantSupply | Reference | None = None
 
     def _references(self) -> list[tuple[str, Any]]:
         """
@@ -363,6 +379,7 @@ class MissionPlan:
             ("MissionPlan income", self.income),
             ("MissionPlan window_years", self.window_years),
             ("MissionPlan transfers", self.transfers),
+            ("MissionPlan propellant", self.propellant),
         ]
         for name, value in (("growth", self.growth), ("masses", self.masses)):
             references.append((f"MissionPlan {name}", value))
@@ -473,7 +490,7 @@ class MissionPlan:
                 + f"not {len(satellites)}"
             )
         resources: dict[Any, list[SpacecraftResources]] = {}
-        sized: list[SizedSpacecraft] = []
+        sized: dict[Any, list[tuple[Satellite, SizedSpacecraft]]] = {}
         violations: list[tuple[str, str, float]] = []
         for satellite, name in zip(satellites, kinds):
             if sizing is None:
@@ -498,7 +515,7 @@ class MissionPlan:
                     raise Infeasible(
                         f"satellite {satellite.name} cannot be sized: {error}"
                     ) from error
-                sized.append(result)
+                sized.setdefault(name, []).append((satellite, result))
                 violations.extend(
                     (satellite.name, constraint, amount)
                     for constraint, amount in result.violations.items()
@@ -531,7 +548,49 @@ class MissionPlan:
         return _Sizing(
             lives if len(lives) == len(resources) else {},
             masses if len(masses) == len(resources) else {},
-            _size_columns(sized) if sized else None,
+            (
+                _size_columns([item for items in sized.values() for _, item in items])
+                if sized
+                else None
+            ),
+            sized,
+        )
+
+    def _propellant_of(
+        self,
+        design: Design,
+        sizing: _Sizing,
+        years: float,
+        capability: Capability,
+        transfers: MissionTransfers | None,
+    ) -> PropellantSupply | None:
+        """
+        Gets the propellant that limits the lives of the satellites of a design, if
+        any, with the values that are not given from their sizing, over a mission of a
+        number of years.
+        """
+        propellant = _resolve(design, self.propellant, PropellantSupply)
+        if propellant is None:
+            return None
+        if not isinstance(propellant, PropellantSupply):
+            raise TypeError(
+                f"the propellant of a design is a PropellantSupply, not {propellant!r}"
+            )
+        if propellant.is_given:
+            return propellant
+        if not sizing.sized:
+            raise ValueError(
+                "the propellant of satellites that are not sized needs its delta_v, "
+                + "annual_delta_v, and reserve (or give the plan a sizing)"
+            )
+        return propellant.of_sizing(
+            sizing.sized,
+            _resolve(design, self.sizing, SpacecraftSizing),
+            years=years,
+            start=None if capability.period is None else capability.period[0],
+            launch_delta_v=(
+                0.0 if transfers is None else float(transfers.launch_delta_v or 0.0)
+            ),
         )
 
     def plan_mission(
@@ -589,6 +648,9 @@ class MissionPlan:
             stages=stages,
             capability=capability,
             transfers=transfers,
+            propellant=self._propellant_of(
+                design, sizing, schedule.years, capability, transfers
+            ),
         )
         cost_model = self._cost_model_of(design)
         income = tuple(_resolve(design, self.income, (list, tuple)) or ())

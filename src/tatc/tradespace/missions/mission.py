@@ -65,6 +65,11 @@ class Phase:
     """Mapping[str, float]: The shifts along their planes (degrees, positive ahead)
     of those that left their places after others failed, by name (see
     `RestorationPolicy.respacings`)."""
+    lost: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict, repr=False, hash=False
+    )
+    """Mapping[str, tuple[str, ...]]: The instruments that failed of those that
+    operate without them, by name (see `FailureModel.instruments`)."""
 
     @property
     def duration(self) -> float:
@@ -153,7 +158,28 @@ class Failure(NamedTuple):
     position: int
     """int: The position in the plane."""
     cause: str
-    """str: `"life"`, or `"launch"` (lost in a launch)."""
+    """str: `"life"`, `"launch"` (lost in a launch), `"propellant"` (that ran out, see
+    `PropellantSupply`), or `"instruments"` (all of which failed, see
+    `FailureModel.instruments`)."""
+
+
+class Impairment(NamedTuple):
+    """
+    A satellite that operates without one of its instruments, which failed (see
+    `FailureModel.instruments` and `MissionHistory.impairments`).
+    """
+
+    time: float
+    """float: The time from which it does (years from the start of development): the
+    failure of the instrument, or the arrival of the satellite, if later."""
+    end: float
+    """float: The time until which it operates there."""
+    plane: int
+    """int: The plane (its index)."""
+    position: int
+    """int: The position in the plane."""
+    instrument: str
+    """str: The name of the instrument."""
 
 
 class Restoration(NamedTuple):
@@ -164,7 +190,9 @@ class Restoration(NamedTuple):
     position: int
     """int: The position in the plane."""
     failed: float
-    """float: The time of the failure (years from the start of development)."""
+    """float: The time of the failure (years from the start of development): of the
+    satellite, or of its critical instrument, or if it still operated, the time of the
+    restoration (see `RestorationPolicy.anticipation_years`)."""
     restored: float
     """float: The time of the restoration."""
     source: str
@@ -263,7 +291,7 @@ class MissionHistory:
     """list: The intervals in which spares wait in orbit, and their number."""
     failures: list[Failure] = field(default_factory=list)
     """list[Failure]: The failures: their time, plane, position, and cause
-    (`"life"` or `"launch"`)."""
+    (see `Failure.cause`)."""
     restorations: list[Restoration] = field(default_factory=list)
     """list[Restoration]: The restorations: their plane, position, the time
     of the failure and of the restoration, and the source (`"orbit"`,
@@ -303,6 +331,14 @@ class MissionHistory:
     """list: The intervals in which the spares of each parking orbit are constant, from
     the first launch of its type: its index, and their number (also among those
     `parked`)."""
+    instruments: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
+    """dict: The instruments that may fail of the satellites of each position (by plane
+    and position), if any may (see `FailureModel.instruments`)."""
+    impairments: list[Impairment] = field(default_factory=list)
+    """list[Impairment]: The satellites that operate without an instrument that
+    failed, by instrument."""
+    instrument_failures: int = 0
+    """int: The instruments that failed of satellites that operated."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -444,11 +480,30 @@ class MissionHistory:
             if item.time <= time < item.end
         }
 
+    def impaired(self, time: float) -> dict[tuple[int, int], tuple[str, ...]]:
+        """
+        Gets the instruments that failed of the satellites that operate without them at
+        a time (see `impairments`).
+
+        Args:
+            time (float): The time (years from the start of development).
+
+        Returns:
+            dict[tuple[int, int], tuple[str, ...]]: the names of those of each, in
+                order, by plane and position
+        """
+        lost: dict[tuple[int, int], list[str]] = {}
+        for item in self.impairments:
+            if item.time <= time < item.end:
+                lost.setdefault((item.plane, item.position), []).append(item.instrument)
+        return {place: tuple(sorted(names)) for place, names in lost.items()}
+
     def phases(self, satellites: Sequence[Satellite | str]) -> list[Phase]:
         """
         Gets the phases of the mission, from its beginning to its end, in
         which constant sets of satellites operate, in their places, on the way to
-        them (see `Phase.transfers`), or away from them (see `Phase.shifts`).
+        them (see `Phase.transfers`), or away from them (see `Phase.shifts`), with the
+        same instruments (see `Phase.lost`).
 
         The satellites are those built for the layouts of the deployment
         (see `build_constellation`), in the order of their planes (and of
@@ -473,6 +528,8 @@ class MissionHistory:
         events.update(item.end for item in self.transfers)
         for item in self.respaced:
             events.update((item.time, item.end))
+        for item in self.impairments:
+            events.update((item.time, item.end))
         times = np.array(sorted(time for time in events if begin <= time <= end))
         active = _operates(self.operating, list(named), times)
         spans_in_transfer: dict[tuple[int, int], list[tuple[float, float]]] = {}
@@ -487,12 +544,21 @@ class MissionHistory:
         for item in self.respaced:
             first, last = np.searchsorted(middles, (item.time, item.end))
             shifts[first:last, columns[item.plane, item.position]] = item.shift
+        # (the instruments lost, as the digits of a binary number)
+        digits = {name: 2**k for k, name in enumerate(self._failing)}
+        lost = np.zeros(active.shape, dtype=object if len(digits) > 62 else np.int64)
+        for item in self.impairments:
+            first, last = np.searchsorted(middles, (item.time, item.end))
+            lost[first:last, columns[item.plane, item.position]] += digits[
+                item.instrument
+            ]
         # the periods of a duration, and those whose satellites change
         kept = np.flatnonzero(np.diff(times) > 1e-12)
         changed = np.any(
             (active[kept[1:]] != active[kept[:-1]])
             | (arriving[kept[1:]] != arriving[kept[:-1]])
-            | (shifts[kept[1:]] != shifts[kept[:-1]]),
+            | (shifts[kept[1:]] != shifts[kept[:-1]])
+            | (lost[kept[1:]] != lost[kept[:-1]]),
             axis=1,
         )
         firsts = kept[np.concatenate([[True], changed])]
@@ -512,9 +578,22 @@ class MissionHistory:
                     names[column]: float(shifts[first, column])
                     for column in np.flatnonzero(shifts[first])
                 },
+                {
+                    names[column]: tuple(
+                        name
+                        for name, digit in digits.items()
+                        if int(lost[first, column]) & digit
+                    )
+                    for column in np.flatnonzero(lost[first])
+                },
             )
             for first, last in zip(firsts, lasts)
         ]
+
+    @property
+    def _failing(self) -> list[str]:
+        """The names of the instruments that may fail, in order."""
+        return sorted({name for names in self.instruments.values() for name in names})
 
     def metrics(self) -> dict[str, float]:
         """
@@ -536,7 +615,12 @@ class MissionHistory:
         deployed; or, if they do not observe on the way (see `MissionTransfers`),
         from their planned arrival, or that of a satellite that restored them
         sooner; to the end of the mission, or to the reconfiguration that
-        retired them, see `retired`).
+        retired them, see `retired`). Also the failures for lack of propellant
+        (`depletions`, if it limits the lives of satellites, see `PropellantSupply`),
+        and, if instruments may fail (see `FailureModel.instruments`), those that did
+        while their satellites operated (`instrument failures`) and the availability of
+        each, by its name (such as `availability Imager`), of the satellites that carry
+        it.
 
         Returns:
             dict[str, float]: the metrics
@@ -546,6 +630,7 @@ class MissionHistory:
         transfers = self.deployment.transfers
         observe = transfers is not None and transfers.observe
         possible = 0.0
+        carried = dict.fromkeys(self._failing, 0.0)
         for launch in [*self.launches, *self.unflown]:
             if launch.purpose != "deployment":
                 continue
@@ -562,6 +647,8 @@ class MissionHistory:
                         end = min(end, self.retired.get(position, end))
                         position = self.moved_to.get(position)
                     possible += max(end - start, 0.0)
+                    for name in self.instruments.get(place, ()):
+                        carried[name] += max(end - start, 0.0)
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {
             "failures": float(len(self.failures)),
@@ -575,6 +662,24 @@ class MissionHistory:
         }
         if self.deployment.policy.respacings > 0:
             metrics["respacings"] = float(self.respacings)
+        if self.deployment.propellant is not None:
+            metrics["depletions"] = float(
+                sum(failure.cause == "propellant" for failure in self.failures)
+            )
+        if carried:
+            metrics["instrument failures"] = float(self.instrument_failures)
+        for name, years in carried.items():
+            worked = sum(
+                b - a
+                for place, spans in self.operating.items()
+                if name in self.instruments.get(place, ())
+                for a, b in spans
+            ) - sum(
+                item.end - item.time
+                for item in self.impairments
+                if item.instrument == name
+            )
+            metrics[f"availability {name}"] = worked / years if years > 0 else math.nan
         if self.deployment.parking:
             metrics["resupplies"] = float(len(self.resupplies))
             held = sum(stop - start for start, stop, *_ in self.stocks)
@@ -716,7 +821,8 @@ def evaluate_phases(
 
     Raises:
         ValueError: If satellites of a phase are away from their places (see
-            `Phase.shifts`), where the observations are not.
+            `Phase.shifts`), where the observations are not, or have lost an instrument
+            (see `Phase.lost`) of observations that do not name theirs.
     """
     if any(phase.shifts for phase in phases):
         raise ValueError(
@@ -726,8 +832,10 @@ def evaluate_phases(
     given = _given_design(metric, design)
     return _evaluate_phases(
         phases,
-        lambda phase: given(_subset(observations, frozenset(phase.satellites))),
-        lambda phase: frozenset(phase.satellites),
+        lambda phase: given(
+            _subset(observations, frozenset(phase.satellites), lost=phase.lost)
+        ),
+        lambda phase: (frozenset(phase.satellites), frozenset(phase.lost.items())),
     )
 
 
@@ -814,9 +922,11 @@ def _subset(
     observations: pd.DataFrame,
     names: frozenset,
     planned: frozenset | None = None,
+    lost: Mapping[str, tuple[str, ...]] | None = None,
 ) -> pd.DataFrame:
     """
-    The observations of the satellites of names (none if not by satellite)
+    The observations of the satellites of names (none if not by satellite),
+    without those of the instruments that each has `lost`, if any,
     and, if the `planned` satellites are given, those of every platform that
     is not planned (such as of a baseline, see `Capability`), which operate
     throughout.
@@ -824,6 +934,13 @@ def _subset(
     if "satellite" in observations.columns:
         satellites = observations["satellite"]
         kept = satellites.isin(names)
+        if lost and "instrument" not in observations.columns:
+            raise ValueError(
+                "satellites that lose instruments need observations with the names of "
+                + "theirs (instrument)"
+            )
+        for name, instruments in (lost or {}).items():
+            kept &= (satellites != name) | ~observations["instrument"].isin(instruments)
         if planned is not None:
             kept |= ~satellites.isin(planned)
         return observations[kept]
@@ -985,6 +1102,7 @@ class PhaseCache(Forgetful):
         design: Any = None,
         period: tuple[datetime, datetime] | None = None,
         planned: frozenset | None = None,
+        lost: Mapping[str, tuple[str, ...]] | None = None,
     ) -> dict[str, float]:
         """
         Gets the metrics of satellites that operate together, by their keys
@@ -993,10 +1111,15 @@ class PhaseCache(Forgetful):
         satellites of the same content counted, as each observes), or else
         of their observations (or of a function that gets them, called only
         then), kept with those of the platforms that are not `planned`, if
-        given (see `_subset`), which the context must identify, given the
+        given (see `_subset`), which the context must identify, and without those
+        of the instruments that satellites have `lost`, given the
         design and the period of the observations if the metric takes them.
         """
-        key = (context, tuple(sorted(keys.values())))
+        names = [
+            f"{key} without {lost[name]}" if lost and name in lost else key
+            for name, key in keys.items()
+        ]
+        key = (context, tuple(sorted(names)))
         if key in self._memory:
             self.hits += 1
         else:
@@ -1004,7 +1127,7 @@ class PhaseCache(Forgetful):
             metric = _given_period(_given_design(self.metric, design), period)
             if callable(observations):
                 observations = observations()
-            subset = _subset(observations, frozenset(keys), planned)
+            subset = _subset(observations, frozenset(keys), planned, lost)
             self._memory[key] = dict(metric(subset))
         return dict(self._memory[key])
 
@@ -1141,12 +1264,13 @@ class Capability:
             return _evaluate_phases(
                 phases,
                 lambda phase: self(
-                    phase.satellites, None, phase.transfers, phase.shifts
+                    phase.satellites, None, phase.transfers, phase.shifts, phase.lost
                 ),
                 lambda phase: (
                     frozenset(phase.satellites),
                     frozenset(phase.transfers),
                     frozenset(phase.shifts.items()),
+                    frozenset(phase.lost.items()),
                 ),
             )
         begin = phases[0].start
@@ -1157,12 +1281,17 @@ class Capability:
         return _evaluate_phases(
             _split_phases(phases, windows.bounds),
             lambda phase: self(
-                phase.satellites, middle(phase), phase.transfers, phase.shifts
+                phase.satellites,
+                middle(phase),
+                phase.transfers,
+                phase.shifts,
+                phase.lost,
             ),
             lambda phase: (
                 frozenset(phase.satellites),
                 frozenset(phase.transfers),
                 frozenset(phase.shifts.items()),
+                frozenset(phase.lost.items()),
                 windows.index(middle(phase)),
             ),
         )
@@ -1184,6 +1313,7 @@ class Capability:
         since_launch: float | None = None,
         transfers: Mapping[str, OrbitTransfer] | None = None,
         shifts: Mapping[str, float] | None = None,
+        lost: Mapping[str, tuple[str, ...]] | None = None,
     ) -> dict[str, float]:
         """
         Gets the metrics of satellites that operate together.
@@ -1200,6 +1330,9 @@ class Capability:
             shifts (Mapping[str, float] | None): The shifts along their planes
                 (degrees, positive ahead) of those that are away from their
                 places, by name, if any (see `Phase.shifts`).
+            lost (Mapping[str, tuple[str, ...]] | None): The instruments that
+                failed of those that operate without them, by name, if any (see
+                `Phase.lost`).
 
         Returns:
             dict[str, float]: the metrics
@@ -1252,6 +1385,7 @@ class Capability:
             design=self.design,
             period=period,
             planned=frozenset(self.names),
+            lost=lost,
         )
 
     def _at(
@@ -1261,19 +1395,22 @@ class Capability:
         since_launch: float | None = None,
         transfers: Mapping[tuple[int, int], OrbitTransfer] | None = None,
         shifts: Mapping[tuple[int, int], float] | None = None,
+        lost: Mapping[tuple[int, int], tuple[str, ...]] | None = None,
     ) -> dict[str, float]:
         """
         Gets the metrics of the satellites at positions (by plane and
-        position, as are the `transfers` of those on their way and the `shifts`
-        of those away from their places) of the planes of a deployment (see `Deployment.planes`), as the phases of its
-        missions name them (see `MissionHistory.phases`), at a time (years
-        after the first launch, see `__call__`).
+        position, as are the `transfers` of those on their way, the `shifts`
+        of those away from their places, and the instruments that others have
+        `lost`) of the planes of a deployment (see `Deployment.planes`), as the
+        phases of its missions name them (see `MissionHistory.phases`), at a time
+        (years after the first launch, see `__call__`).
         """
         named = _position_names(planes, self.names)
         names = [named[plane, position] for plane, position in positions]
         moving = {named[place]: value for place, value in (transfers or {}).items()}
         away = {named[place]: value for place, value in (shifts or {}).items()}
-        return self(names, since_launch, moving, away)
+        without = {named[place]: value for place, value in (lost or {}).items()}
+        return self(names, since_launch, moving, away, without)
 
 
 @dataclass(frozen=True, eq=False)

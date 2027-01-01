@@ -144,6 +144,7 @@ from .missions.event_options import (
 from .missions.histories import summarize_scenarios
 from .missions.maneuvers import ManeuverPlan, ManeuverPlanner
 from .missions.plans import Failures, MissionPlan
+from .missions.propellant import DeltaVUse, PropellantSupply
 from .missions.transfers import MissionTransfers
 from .plotting import (
     COLORS,
@@ -226,6 +227,7 @@ __all__ = [
     "Component",
     "CostModel",
     "Delay",
+    "DeltaVUse",
     "DeploymentSchedule",
     "Economics",
     "ExponentialDelay",
@@ -255,6 +257,7 @@ __all__ = [
     "Periods",
     "PiecewiseLifetime",
     "PoissonProcess",
+    "PropellantSupply",
     "RecordedDelay",
     "ResponseMetrics",
     "RestorationPolicy",

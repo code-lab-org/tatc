@@ -252,7 +252,9 @@ def exact_expectations(
             its launches may fly late or stand down (see `FailureModel`), its
             launches that may fail are shared by planes (and fail
             together, see `DeploymentSchedule.planes_per_launch`), its
-            satellites transfer to their places (see `MissionTransfers`), or it has
+            satellites transfer to their places (see `MissionTransfers`), lose their
+            instruments (see `FailureModel.instruments`), or run out of propellant (see
+            `PropellantSupply`), or it has
             more sets to enumerate than `max_sets` (raised before
             any is enumerated).
     """
@@ -270,6 +272,16 @@ def exact_expectations(
         raise ExactExpectationsError(
             "exact expectations need satellites that keep their places, not that "
             + "move after others fail: simulate histories instead"
+        )
+    if model.loses_instruments:
+        raise ExactExpectationsError(
+            "exact expectations need satellites that keep their instruments until they "
+            + "fail: simulate histories instead"
+        )
+    if deployment.propellant is not None:
+        raise ExactExpectationsError(
+            "exact expectations need satellites whose propellant does not limit their "
+            + "lives: simulate histories instead"
         )
     if model.holds_launches:
         raise ExactExpectationsError(

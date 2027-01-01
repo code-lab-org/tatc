@@ -58,6 +58,7 @@ from .events import (
 )
 from .failures import FailureModel, RestorationPolicy
 from .mission import Capability, Decision, MissionHistory, Phase
+from .propellant import PropellantSupply, check_propellant
 from ..processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .respacing import PlaneSpacing
@@ -266,6 +267,9 @@ class Deployment:
     parking: list[ParkingOrbit] = field(default_factory=list, repr=False, compare=False)
     """list[ParkingOrbit]: The parking orbits of spares, those of each type of satellite
     in turn (see `RestorationPolicy.resupply`)."""
+    propellant: PropellantSupply | None = None
+    """PropellantSupply | None: The propellant of the satellites, if it limits their
+    lives."""
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -307,6 +311,49 @@ class Deployment:
             if not self.schedule.sustained or batch.begin < self.end:
                 units[batch.kind] = units.get(batch.kind, 0) + batch.satellites
         return units
+
+    def instrument_names(self) -> dict[tuple[int, int], tuple[str, ...]] | None:
+        """
+        Gets the instruments of the satellite at each position of each plane.
+
+        Returns:
+            dict | None: the names of the instruments of each, by plane and position, or
+                `None` if the satellites are not given (see `capability`), or given by
+                their names
+        """
+        satellites = [] if self.capability is None else self.capability.satellites
+        if not satellites or not all(isinstance(s, Satellite) for s in satellites):
+            return None
+        places = [
+            (plane, position)
+            for plane, (_, built, _) in enumerate(self.planes)
+            for position in range(built)
+        ]
+        if len(places) != len(satellites):
+            raise ValueError(
+                f"expected {len(places)} satellites for the planes, not {len(satellites)}"
+            )
+        return {
+            place: tuple(dict.fromkeys(item.name for item in satellite.instruments))
+            for place, satellite in zip(places, satellites)
+        }
+
+    def check_instruments(self) -> None:
+        """
+        Checks that satellites have the critical instruments of the policy (see
+        `RestorationPolicy.critical_instruments`), if they are given.
+
+        Raises:
+            ValueError: If none has one of them.
+        """
+        critical = set(self.policy.critical_instruments)
+        names = self.instrument_names() if critical else None
+        if names is not None:
+            unknown = critical - {name for items in names.values() for name in items}
+            if unknown:
+                raise ValueError(
+                    f"no satellites have critical instruments named {sorted(unknown)}"
+                )
 
     def simulate(
         self,
@@ -821,6 +868,7 @@ class DeploymentSchedule:
         stages: Sequence[Stage] = (),
         capability: Capability | None = None,
         transfers: MissionTransfers | None = None,
+        propellant: PropellantSupply | None = None,
     ) -> Deployment:
         """
         Plans the deployment of a constellation: the layout (or layouts) of
@@ -859,6 +907,8 @@ class DeploymentSchedule:
                 satellites, in the order of the planes, if any.
             transfers (MissionTransfers | None): The transfers of the satellites
                 between orbits, if any.
+            propellant (PropellantSupply | None): The propellant of the satellites,
+                with all of its values, if it limits their lives.
 
         Returns:
             Deployment: the deployment
@@ -868,13 +918,16 @@ class DeploymentSchedule:
                 the layouts, if no satellites are planned, if the spares of
                 the policy lack a type of the layouts, if transfers or
                 respacings lack the satellites, windows, or delta-v that they
-                need, if satellites to respace are not evenly spaced, or if the
+                need, if satellites to respace are not evenly spaced, if no satellites
+                have the critical instruments of the policy, if their propellant lacks a
+                value or a type of the layouts, or if the
                 parking orbits of the policy lack the satellites of a capability, or
                 planes of one inclination and near-circular orbits for each type.
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`), or cannot reach its place, or move
                 along its plane as a spare or to respace it, if an order of spares
-                exceeds a launch, or if parking orbits do not drift.
+                exceeds a launch, if parking orbits do not drift, or if the propellant
+                of a satellite is used up once it is in its place.
         """
         policy = RestorationPolicy() if policy is None else policy
         stages = tuple(stages)
@@ -889,6 +942,7 @@ class DeploymentSchedule:
             policy=policy,
             capability=capability,
             transfers=transfers,
+            propellant=propellant,
         )
         produced = []  # the planes that are not staged, in their order
         for name, item in fleets.items():
@@ -945,6 +999,9 @@ class DeploymentSchedule:
                 for index, plane in enumerate(deployment.planes):
                     if plane.satellites > 0:
                         deployment.planner.spare(index)
+        deployment.check_instruments()
+        if propellant is not None:
+            check_propellant(propellant, fleets, policy, transfers)
         if policy.respacings > 0:
             deployment.spacing = PlaneSpacing(
                 policy, deployment.planes, capability, deployment.planner
