@@ -9,7 +9,9 @@ phases and histories of their missions, their costs, and their cash flows
 in time. Studies use them
 through a `MissionPlan` and `Failures`; the rest are for analyses of their
 own. Their modules are in the subpackage `tatc.tradespace.missions` (their
-former paths, such as `tatc.tradespace.cost`, are deprecated).
+former paths, such as `tatc.tradespace.cost`, are deprecated), with the plans of
+spares in its package `spares` and the responses to events in its package
+`responses`.
 
 .. api-summary::
 
@@ -206,7 +208,7 @@ Orders That Adapt
 .. autoclass:: tatc.tradespace.ReorderRule
    :members: get_count
 
-.. automodule:: tatc.tradespace.missions.replenishment
+.. automodule:: tatc.tradespace.missions.spares.replenishment
    :no-members:
 
 .. autoclass:: tatc.tradespace.ReplenishmentModel
@@ -217,16 +219,16 @@ Orders That Adapt
 
 .. autoclass:: tatc.tradespace.OrderTable
 
-.. autofunction:: tatc.tradespace.missions.replenishment.solve_orders
+.. autofunction:: tatc.tradespace.missions.spares.replenishment.solve_orders
 
-.. automodule:: tatc.tradespace.missions.stocking
+.. automodule:: tatc.tradespace.missions.spares.stocking
    :no-members:
 
 .. autoclass:: tatc.tradespace.StockTable
 
-.. autofunction:: tatc.tradespace.missions.stocking.solve_stocks
+.. autofunction:: tatc.tradespace.missions.spares.stocking.solve_stocks
 
-.. automodule:: tatc.tradespace.missions.sharing
+.. automodule:: tatc.tradespace.missions.spares.sharing
    :no-members:
 
 .. autoclass:: tatc.tradespace.SharedStockModel
@@ -255,7 +257,7 @@ Delays
 Spares
 ======
 
-.. automodule:: tatc.tradespace.missions.spares
+.. automodule:: tatc.tradespace.missions.spares.evaluation
    :no-members:
 
 .. autoclass:: tatc.tradespace.SupplyChain
@@ -287,7 +289,7 @@ Spares
 Spares of Several Constellations
 ================================
 
-.. automodule:: tatc.tradespace.missions.joint
+.. automodule:: tatc.tradespace.missions.spares.joint
    :no-members:
 
 .. autoclass:: tatc.tradespace.JointSupplyChain
@@ -413,7 +415,7 @@ Ground Station Selection
 Maneuvers for Events
 --------------------
 
-.. automodule:: tatc.tradespace.missions.maneuvers
+.. automodule:: tatc.tradespace.missions.responses.maneuvers
    :no-members:
 
 .. autoclass:: tatc.tradespace.ManeuverPlanner
@@ -425,7 +427,7 @@ Maneuvers for Events
 Responses to Events
 -------------------
 
-.. automodule:: tatc.tradespace.missions.event_options
+.. automodule:: tatc.tradespace.missions.responses.options
    :no-members:
 
 .. autofunction:: tatc.tradespace.compare_responses

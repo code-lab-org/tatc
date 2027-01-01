@@ -101,12 +101,6 @@ from .missions.failures import (
     _renamed,
     policy_space,
 )
-from .missions.joint import (
-    JointSparesMetrics,
-    JointSupplyChain,
-    evaluate_joint_spares,
-    simulate_joint_spares,
-)
 from .missions.resupply import JointResupply, JointSparesPolicy
 from .missions.staging import (
     PassageDiscounts,
@@ -129,7 +123,16 @@ from .nodes import (
     Uncertain,
 )
 from .missions.observations import ObservationStudy, Observations, Targets
-from .missions.responses import ResponseMetrics
+from .missions.responses import (
+    LaunchOnDemand,
+    ManeuverOnDemand,
+    ManeuverPlan,
+    ManeuverPlanner,
+    ResponseComparison,
+    ResponseMetrics,
+    ResponseOption,
+    compare_responses,
+)
 from .optimization import Search, optimize_optuna, optimize_pymoo
 from .operators import make_pymoo_operators
 from .processes import (
@@ -141,22 +144,11 @@ from .processes import (
     Threshold,
 )
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
-from .missions.event_options import (
-    LaunchOnDemand,
-    ManeuverOnDemand,
-    ResponseComparison,
-    ResponseOption,
-    compare_responses,
-)
 from .missions.histories import summarize_scenarios
-from .missions.maneuvers import ManeuverPlan, ManeuverPlanner
 from .missions.plans import Failures, MissionPlan
 from .missions.ordering import OrderPolicy, OrderState, PlaneOrder, ReorderRule
 from .missions.propellant import DeltaVUse, PropellantSupply
-from .missions.replenishment import OrderPlan, OrderTable, ReplenishmentModel
-from .missions.stocking import StockTable
 from .missions.servicing import ServicingPolicy
-from .missions.sharing import SharedPlan, SharedStockModel, SharedTable
 from .missions.transfers import MissionTransfers
 from .plotting import (
     COLORS,
@@ -179,13 +171,24 @@ from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
 from .space import Design, DesignSpace
 from .missions.spares import (
+    JointSparesMetrics,
+    JointSupplyChain,
+    OrderPlan,
+    OrderTable,
     ParkingTransfers,
+    ReplenishmentModel,
+    SharedPlan,
+    SharedStockModel,
+    SharedTable,
     SparesCost,
     SparesMetrics,
     SparesPolicy,
+    StockTable,
     SupplyChain,
+    evaluate_joint_spares,
     evaluate_spares,
     get_parking_transfers,
+    simulate_joint_spares,
     simulate_spares,
     spares_space,
 )

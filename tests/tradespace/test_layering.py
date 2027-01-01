@@ -18,6 +18,10 @@ PACKAGE = Path(tatc.tradespace.__file__).parent
 MISSIONS = "missions"
 """The subpackage of constellations and their missions."""
 
+SEPARATE = ("spares", "responses")
+"""The subpackages of missions on which its other modules do not depend: the plans of
+spares, and the responses to events."""
+
 
 def _get_name(path: Path) -> str:
     """
@@ -86,6 +90,16 @@ class TestLayering(unittest.TestCase):
         self.assertIn(f"{MISSIONS}.mission", self.modules)
         # their imports of the general modules resolve to them
         self.assertIn("study", self.modules[f"{MISSIONS}.observations"])
+
+    def test_separate_packages(self):
+        """Plans of spares and responses to events are on top of the other modules."""
+        for package in SEPARATE:
+            prefix = f"{MISSIONS}.{package}."
+            self.assertTrue([m for m in self.modules if m.startswith(prefix)])
+            for module, imported in sorted(self.modules.items()):
+                if not module.startswith(prefix):
+                    with self.subTest(package=package, module=module):
+                        self.assertFalse({m for m in imported if m.startswith(prefix)})
 
     def test_no_cycles(self):
         """Modules import each other without cycles."""

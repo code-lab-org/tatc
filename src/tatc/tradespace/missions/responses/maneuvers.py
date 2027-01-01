@@ -24,16 +24,16 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ..._core.angles import wrap_degrees
-from ..._core.time import (
+from ...._core.angles import wrap_degrees
+from ...._core.time import (
     check_aware,
     get_elapsed_time,
     shift_time,
 )
-from ...analysis import collect_observations
-from ...constants import EARTH_MEAN_RADIUS
-from ...schemas import GeneralPerturbationsOrbit, Satellite
-from ...sizing import (
+from ....analysis import collect_observations
+from ....constants import EARTH_MEAN_RADIUS
+from ....schemas import GeneralPerturbationsOrbit, Satellite
+from ....sizing import (
     OrbitError,
     OrbitManeuver,
     get_argument_of_latitude,

@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..hashing import digest
-from .ordering import OrderState, PlaneOrder
+from ...hashing import digest
+from ..ordering import OrderState, PlaneOrder
 
 MOST_STATES = 20_000_000
 """int: The most numbers of a step of a dynamic program."""

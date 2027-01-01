@@ -25,21 +25,17 @@ import numpy as np
 import pandas as pd
 from scipy.special import gammaln
 
-from .cost import LaunchCost
-from .resupply import JointSparesPolicy, SparesPolicy, fill_launch, to_counts
-from .spares import (
-    SparesCost,
-    SparesMetrics,
-    SupplyChain,
-    _get_ground_times,
-    _get_metrics,
-    _get_parking_times,
-    _get_plane_stocks,
-    _get_warmup,
-    _MeanStocks,
-    _Simulation,
-    get_parking_transfers,
+from ..cost import LaunchCost
+from ..resupply import JointSparesPolicy, SparesPolicy, fill_launch, to_counts
+from ._simulation import SparesSimulation, get_warmup
+from ._steady_state import (
+    MeanStocks,
+    get_ground_times,
+    get_metrics,
+    get_parking_times,
+    get_plane_stocks,
 )
+from .chain import SparesCost, SparesMetrics, SupplyChain, get_parking_transfers
 
 _INCLINATION_TOLERANCE = 0.01
 """float: The most by which the inclinations of constellations that share parking orbits
@@ -367,7 +363,7 @@ def evaluate_joint_spares(
     orders = _get_orders(slots, rates, policy.launch_slots, supply.launch_capacity)
     launches = float(orders.launches * rates.sum() * count)
     filled = float(rates @ slots * count)  # slots each year
-    times = _get_ground_times(supply.get_chain(0))
+    times = get_ground_times(supply.get_chain(0))
     constellations = []
     for index, (chain, planes) in enumerate(zip(supply.chains, policy.get_policies())):
         transfers = get_parking_transfers(chain, planes)
@@ -376,16 +372,16 @@ def evaluate_joint_spares(
             orders.lacking[index],
             *_count_orders(chain, planes.order, count, *times),
         )
-        lead_times = _get_parking_times(transfers, count, parking.fill)
-        plane_fill, stock, shortage = _get_plane_stocks(chain, planes, 0.0, *lead_times)
+        lead_times = get_parking_times(transfers, count, parking.fill)
+        plane_fill, stock, shortage = get_plane_stocks(chain, planes, 0.0, *lead_times)
         lead = float(lead_times[0] @ lead_times[1])
         share = launches * float(rates[index] * slots[index] * count) / filled
         mass = chain.dry_mass + transfers.propellant
         constellations.append(
-            _get_metrics(
+            get_metrics(
                 chain,
                 costs[index],
-                _MeanStocks(
+                MeanStocks(
                     plane_fill=plane_fill,
                     plane_stock=stock,
                     shortage=shortage,
@@ -414,7 +410,7 @@ def _get_launch_cost(launch: LaunchCost, vehicles: float, mass: float):
     return lambda satellites: vehicles + launch.price(satellites, mass, shared=True)
 
 
-class _Constellation(_Simulation):
+class _Constellation(SparesSimulation):
     """The simulation of one of the constellations that share launches (see
     `simulate_joint_spares`)."""
 
@@ -612,7 +608,7 @@ def simulate_joint_spares(
     _check(supply, policy, costs)
     if warmup_years is None:
         warmup_years = max(
-            _get_warmup(supply.get_chain(index), planes, years)
+            get_warmup(supply.get_chain(index), planes, years)
             for index, planes in enumerate(policy.get_policies())
         )
     rng = np.random.default_rng(seed)

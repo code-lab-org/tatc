@@ -29,8 +29,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from ..hashing import digest
-from .ordering import OrderPolicy, OrderState, PlaneOrder, PlaneStock
+from ...hashing import digest
+from ..ordering import OrderPolicy, OrderState, PlaneOrder, PlaneStock
 from .replenishment import ReplenishmentModel, solve_orders
 from .stocking import place_arrivals
 

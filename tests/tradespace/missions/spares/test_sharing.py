@@ -25,10 +25,10 @@ from tatc.tradespace import (
     Stage,
 )
 from tatc.tradespace.missions.ordering import PlaneStock
-from tatc.tradespace.missions.replenishment import solve_orders
-from tatc.tradespace.missions.sharing import _Search
+from tatc.tradespace.missions.spares.replenishment import solve_orders
+from tatc.tradespace.missions.spares.sharing import _Search
 from tests.tradespace.missions.test_failures import _walker
-from tests.tradespace.missions.test_replenishment import _keep, _plan
+from tests.tradespace.missions.spares.test_replenishment import _keep, _plan
 from tests.tradespace.missions.test_resupply import _capability
 
 # (most models here have few spares, to be solved sooner)
