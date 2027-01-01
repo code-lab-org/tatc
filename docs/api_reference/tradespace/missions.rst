@@ -197,7 +197,9 @@ Orders That Adapt
    :members: decide
 
 .. autoclass:: tatc.tradespace.OrderState
-   :members: operating, position
+   :members: operating, position, supply
+
+.. autoclass:: tatc.tradespace.PlaneOrder
 
 .. autoclass:: tatc.tradespace.missions.ordering.PlaneStock
 
@@ -211,11 +213,18 @@ Orders That Adapt
    :members: optimize, optimize_reorder, evaluate, shortages
 
 .. autoclass:: tatc.tradespace.OrderPlan
-   :members: metrics, spares, policy
+   :members: metrics, spares, ground_spares, policy
 
 .. autoclass:: tatc.tradespace.OrderTable
 
 .. autofunction:: tatc.tradespace.missions.replenishment.solve_orders
+
+.. automodule:: tatc.tradespace.missions.stocking
+   :no-members:
+
+.. autoclass:: tatc.tradespace.StockTable
+
+.. autofunction:: tatc.tradespace.missions.stocking.solve_stocks
 
 Delays
 ======
