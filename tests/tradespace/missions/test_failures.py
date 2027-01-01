@@ -415,6 +415,27 @@ class TestSimulation(unittest.TestCase):
         # launched at 1, failed at 2.5, replaced at 3, failed at 4.5
         self.assertEqual(history.operating[0, 0], [(1, 2.5), (3, 4.5)])
 
+    def test_planned_replacement_fails_soon(self):
+        """A planned replacement that fails before the failure of the former satellite
+        is known is restored once its own is, by one satellite."""
+        schedule = DeploymentSchedule(years=4, design_life=2, development_years=1)
+        policy = RestorationPolicy(detection_years=0.5, ground_spares=2)
+        deployment = schedule.plan(self.layout, policy=policy)
+        # launched at 1, failed at 2.9, replaced at 3, failed at 3.2
+        lives = {(0, 0, 0): 1.9, (0, 0, 1): 0.2}
+
+        def life(simulation, plane, position, generation, start=0.0):
+            del simulation, start
+            return lives.get((plane, position, generation), math.inf)
+
+        with mock.patch.object(_Simulation, "_life", life):
+            history = deployment.simulate(self.failures, seed=0)
+        (restoration,) = history.restorations
+        self.assertAlmostEqual(restoration.failed, 3.2)
+        self.assertAlmostEqual(restoration.restored, 3.7)
+        launches = [l.time for l in history.launches if l.purpose == "restoration"]
+        np.testing.assert_allclose(launches, [3.7])
+
     def test_design_life_does_not_retire(self):
         """A satellite whose planned replacement fails to launch operates past
         its design life, and the replacement is not flown again."""

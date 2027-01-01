@@ -106,7 +106,8 @@ class _Slot:  # pylint: disable=too-many-instance-attributes
     was found to need a replacement while it operates (kept until it is replaced, also
     once it fails), and when it lost a critical instrument, if that is why. Also whether
     that replacement is ordered or on its way, for which the satellite is not serviced
-    any longer, and the time of the last request of a restoration.
+    any longer, and the time at which a restoration is requested, if one is since a
+    satellite last took the position.
     """
 
     generation: int = -1
@@ -1030,8 +1031,8 @@ class _Simulation:
 
     def _on_request(self, time: float, plane: int, position: int) -> None:
         slot = self.slots[plane, position]
-        if self.services is not None and slot.requested != time:
-            return  # (serviced meanwhile, and requested again)
+        if slot.requested != time:
+            return  # (restored or serviced meanwhile, and maybe requested again)
         if not slot.is_open or plane in self.retired:
             # restored by a planned replacement, or of a retired plane
             slot.pending = False
@@ -1315,7 +1316,7 @@ class _Simulation:
         slot.generation = generation
         slot.up, slot.pending, slot.craft = time, False, craft
         slot.worn = slot.impaired = None
-        slot.relieved = False
+        slot.relieved, slot.requested = False, None
         for failed, name in craft.instruments:
             if failed <= time:  # (on its way, or before it moved)
                 self._impair(time, plane, position, name)

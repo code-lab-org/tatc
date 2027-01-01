@@ -60,6 +60,7 @@ Fixed:
  - Missions no longer launch satellites (or planned replacements) to planes that a stage has retired (`Stage.reconfigure`), if none of the satellites has a new position to go to. These launches were flown, and priced, for satellites that never operated.
  - A stage that reconfigures the planes of another stage (`Stage.reconfigure`) left the satellites, planned replacements, and restorations still on their way to these planes operating there for the rest of the mission, and built others for the positions of the later stage. They now go on to those positions.
  - `simulate_spares` no longer has more satellites of a plane fail than it has, while spares take long to arrive. The results of policies under which whole planes fail change.
+ - A satellite of a mission that replaced one that failed, and failed itself before the first failure was known, was restored once the first was known rather than its own, and sometimes by two satellites. The results of missions with failures whose satellites are replaced soon after they fail change slightly.
 
 ## 3.13.0
 
