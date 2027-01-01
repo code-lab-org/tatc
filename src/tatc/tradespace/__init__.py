@@ -103,11 +103,11 @@ from .missions.failures import (
 )
 from .missions.joint import (
     JointSparesMetrics,
-    JointSparesPolicy,
     JointSupplyChain,
     evaluate_joint_spares,
     simulate_joint_spares,
 )
+from .missions.resupply import JointResupply, JointSparesPolicy
 from .missions.staging import (
     PassageDiscounts,
     StagedPath,
@@ -315,6 +315,7 @@ __all__ = [
     "evaluate_spares",
     "JointSparesMetrics",
     "JointSparesPolicy",
+    "JointResupply",
     "JointSupplyChain",
     "evaluate_joint_spares",
     "simulate_joint_spares",

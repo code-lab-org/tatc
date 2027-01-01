@@ -19,15 +19,14 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 from scipy.special import gammaln
 
-from ..nodes import Infeasible
 from .cost import LaunchCost
-from .resupply import SparesPolicy
+from .resupply import JointSparesPolicy, SparesPolicy, fill_launch, to_counts
 from .spares import (
     SparesCost,
     SparesMetrics,
@@ -47,13 +46,6 @@ _INCLINATION_TOLERANCE = 0.01
 may differ (degrees)."""
 _LOWEST = "availability", "plane_fill_rate", "parking_fill_rate"
 """tuple[str]: The metrics whose total is the lowest of the constellations."""
-
-
-def _to_counts(name: str, values: Sequence[Any]) -> tuple[int, ...]:
-    """Gets whole numbers from values, one for each constellation."""
-    if any(value != int(value) for value in values):
-        raise ValueError(f"{name} must be whole numbers")
-    return tuple(int(value) for value in values)
 
 
 def _get_lowest(values: Sequence[float]) -> float:
@@ -98,11 +90,11 @@ class JointSupplyChain:
         if len(sizes) != len(chains):
             raise ValueError("give the size of the satellites of each constellation")
         object.__setattr__(self, "chains", chains)
-        object.__setattr__(self, "sizes", _to_counts("sizes", sizes))
+        object.__setattr__(self, "sizes", to_counts("sizes", sizes))
         object.__setattr__(
             self,
             "launch_capacity",
-            _to_counts("launch_capacity", [self.launch_capacity])[0],
+            to_counts("launch_capacity", [self.launch_capacity])[0],
         )
         if min(self.sizes) < 1 or self.launch_capacity < 1:
             raise ValueError("the sizes and the launch capacity must be at least 1")
@@ -129,87 +121,6 @@ class JointSupplyChain:
             procurement_years=self.procurement_years,
             launch_wait_years=self.launch_wait_years,
         )
-
-
-@dataclass(frozen=True)
-class JointSparesPolicy:
-    """
-    The policy of the spares of constellations that share launches and parking orbits. Each
-    plane of a constellation orders `orders` spares once its inventory position falls to
-    `reorders`, from the parking orbit with spares of its constellation that first drifts
-    to it, as with a `SparesPolicy`. Each parking orbit holds spares of every
-    constellation, up to `parking_levels` orders of its planes. It lacks those that the
-    planes have ordered since, and once all that it lacks takes `launch_slots` of a launch
-    or more, a launch replaces all of it, unless the last order no longer fits, which then
-    waits for the next launch: a (U, S) policy.
-
-    With one constellation, it is a `SparesPolicy` with launches of as many orders as
-    reach `launch_slots`.
-
-    Args:
-        orders (Sequence[int]): The order quantity of each plane of each constellation
-            (satellites).
-        reorders (Sequence[int]): The reorder point of each plane of each constellation
-            (satellites).
-        parking_levels (Sequence[int]): The most spares of each constellation in each
-            parking orbit, with those ordered (in orders of its planes).
-        launch_slots (int): The slots of a launch that are ordered at least, but for the
-            last order if it does not fit. The parking levels of all constellations take
-            as many at least, as a launch is otherwise ordered only once orders wait for
-            spares, if ever.
-        parking_altitude (float): The altitude of the parking orbits (meters), at the
-            inclination of the planes.
-        parking_orbits (int): The parking orbits, equally spaced in right ascension.
-        flight_years (Sequence[float | None] | None): The time for spares of each
-            constellation to rise from a parking orbit to a plane in line with it, such as
-            by low thrust, or `None` for that of a Hohmann transfer.
-    """
-
-    orders: Sequence[int]
-    reorders: Sequence[int]
-    parking_levels: Sequence[int]
-    launch_slots: int
-    parking_altitude: float
-    parking_orbits: int = 1
-    flight_years: Sequence[float | None] | None = None
-
-    def __post_init__(self):
-        for name in ("orders", "reorders", "parking_levels"):
-            object.__setattr__(self, name, _to_counts(name, getattr(self, name)))
-        for name in ("launch_slots", "parking_orbits"):
-            object.__setattr__(self, name, _to_counts(name, [getattr(self, name)])[0])
-        flights = self.flight_years
-        flights = (None,) * len(self.orders) if flights is None else tuple(flights)
-        object.__setattr__(self, "flight_years", flights)
-        count = len(self.orders)
-        if not count == len(self.reorders) == len(self.parking_levels) == len(flights):
-            raise ValueError("give the policy of each constellation")
-        if min(self.parking_levels, default=1) < 1:
-            raise ValueError("the parking levels must be at least 1")
-        if self.launch_slots < 1 or self.parking_orbits < 1:
-            raise ValueError("the launch slots and parking orbits must be at least 1")
-        self.get_policies()  # (which checks the others)
-
-    def get_policies(self) -> list[SparesPolicy]:
-        """
-        Gets the policy of the planes of each constellation. Those of its parking orbits
-        (`SparesPolicy.parking_order` and `SparesPolicy.parking_reorder`) are not used.
-
-        Returns:
-            list[SparesPolicy]: the policies
-        """
-        return [
-            SparesPolicy(
-                order=order,
-                reorder=reorder,
-                parking_orbits=self.parking_orbits,
-                parking_altitude=self.parking_altitude,
-                flight_years=flight,
-            )
-            for order, reorder, flight in zip(
-                self.orders, self.reorders, self.flight_years
-            )
-        ]
 
 
 @dataclass(frozen=True)
@@ -273,27 +184,7 @@ def _check(
     for chain, reorder in zip(supply.chains, policy.reorders):
         if reorder <= -chain.satellites_per_plane:
             raise ValueError("a plane must order spares before all its satellites fail")
-    if policy.launch_slots > supply.launch_capacity:
-        raise Infeasible(
-            f"launches of {policy.launch_slots} slots exceed the capacity of "
-            + f"{supply.launch_capacity}",
-            violation=policy.launch_slots - supply.launch_capacity,
-        )
-    slots = tuple(size * order for size, order in zip(supply.sizes, policy.orders))
-    if max(slots) >= policy.launch_slots:
-        raise Infeasible(
-            f"an order of a plane of {max(slots)} slots is a launch of its own: orders "
-            + f"of less than the {policy.launch_slots} slots of a launch share it",
-            violation=max(slots) - policy.launch_slots + 1,
-        )
-    held = sum(level * size for level, size in zip(policy.parking_levels, slots))
-    if held < policy.launch_slots:
-        raise Infeasible(
-            f"parking orbits with spares of at most {held} slots run out of them before "
-            + f"they lack the {policy.launch_slots} slots of a launch",
-            violation=policy.launch_slots - held,
-        )
-    return slots
+    return policy.get_slots(supply.sizes, supply.launch_capacity)
 
 
 class _Orders(NamedTuple):
@@ -600,18 +491,23 @@ class _JointSimulation:  # pylint: disable=too-many-instance-attributes
                 member.parked[parking] = max(position, 0) * member.policy.order
 
     def order_launches(self, parking: int, last: _Constellation) -> None:
-        """Orders launches of what a parking orbit lacks while it takes enough slots,
-        without the last order (of a constellation) if they no longer fit."""
+        """Orders launches of what a parking orbit lacks while it takes enough slots, after
+        an order of a constellation."""
         while True:
             lacking = [
                 level - member.get_position(parking)
                 for level, member in zip(self.policy.parking_levels, self.members)
             ]
-            if np.dot(lacking, self.slots) < self.policy.launch_slots:
+            orders = fill_launch(
+                lacking,
+                self.slots,
+                self.policy.launch_slots,
+                self.supply.launch_capacity,
+                self.members.index(last),
+            )
+            if not orders:
                 return
-            if np.dot(lacking, self.slots) > self.supply.launch_capacity:
-                lacking[self.members.index(last)] -= 1
-            self.fly(parking, lacking)
+            self.fly(parking, orders)
 
     def fly(self, parking: int, orders: Sequence[int]) -> None:
         """Launches orders of each constellation to a parking orbit."""

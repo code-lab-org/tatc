@@ -199,9 +199,9 @@ class Launch:
     """bool: Whether the launch failed, losing its satellites."""
     vehicle: int | None = None
     """int | None: The launch that carries these satellites with those of
-    other planes (see `DeploymentSchedule.planes_per_launch`), or `None` for
-    a launch of these satellites alone. The records of the same vehicle are
-    one launch: priced, counted, and failing together."""
+    other planes (see `DeploymentSchedule.planes_per_launch`), or of other types
+    (see `JointResupply`), or `None` for a launch of these satellites alone. The
+    records of the same vehicle are one launch: priced, counted, and failing together."""
     late: float = 0.0
     """float: How much later it flies than it was booked (years), by a delay, a
     stand-down after a failure, or those of the launches before it (see
