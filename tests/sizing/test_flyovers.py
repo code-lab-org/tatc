@@ -1,0 +1,275 @@
+"""
+Unit tests for tatc.sizing.flyovers.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import math
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+
+from tatc.constants import EARTH_FLATTENING, EARTH_MEAN_RADIUS
+from tatc.analysis import collect_observations
+from tatc.schemas import (
+    CircularOrbit,
+    GeneralPerturbationsOrbit,
+    Instrument,
+    MolniyaOrbit,
+    Point,
+    Satellite,
+)
+from tatc.sizing import OrbitError, find_flyovers, plan_transfer
+
+START = datetime(2026, 3, 1, tzinfo=timezone.utc)
+PLACE = Point(latitude=34.05, longitude=-118.24)
+
+
+def _orbit(**changes):
+    return CircularOrbit(
+        **{"mean_altitude": 500e3, "inclination": 60, "epoch": START, **changes}
+    )
+
+
+def _find(orbit=None, days=7, **options):
+    return find_flyovers(
+        _orbit() if orbit is None else orbit,
+        options.pop("place", PLACE),
+        START,
+        START + timedelta(days=days),
+        **{"swath_width": 150e3, **options},
+    )
+
+
+class TestFindFlyovers(unittest.TestCase):
+    def test_los_angeles(self):
+        # McGrath and Macdonald (2016): the passes of a satellite in the orbit of the
+        # ISS over Los Angeles without a maneuver, and the soonest after the second by
+        # drifts at lower altitudes, by 43, 55, and 63 meters per second
+        start = datetime(1990, 1, 1, tzinfo=timezone.utc)
+        latitude, inclination = math.radians(34.0522), math.radians(51.6431)
+        j2, radius, sine = 1.0827e-3, 6371e3, math.sin(inclination) ** 2
+        # the paper's semimajor axis is osculating, at the equator, and that of TAT-C is
+        # of the mean motion with the effect of the oblateness
+        axis = 6773e3 - 1.5 * j2 * radius**2 / 6773e3 * sine
+        axis *= (1 + 1.5 * j2 * (radius / axis) ** 2 * (1 - 1.5 * sine)) ** (-2 / 3)
+        orbit = CircularOrbit(
+            mean_altitude=axis - EARTH_MEAN_RADIUS,
+            inclination=math.degrees(inclination),
+            epoch=start,
+        )
+        # the paper's latitude is geocentric, and its swath is along the parallel
+        place = Point(
+            latitude=math.degrees(
+                math.atan(math.tan(latitude) / (1 - EARTH_FLATTENING) ** 2)
+            ),
+            longitude=-118.2437,
+        )
+        swath_width = 184e3 * math.sqrt(
+            1 - (math.cos(inclination) / math.cos(latitude)) ** 2
+        )
+        passes = find_flyovers(
+            orbit,
+            place,
+            start,
+            start + timedelta(days=16),
+            # (the third is 5 kilometers beyond the swath in the model of SGP4)
+            swath_width=swath_width + 12e3,
+            delta_v=0,
+        )
+        np.testing.assert_allclose(
+            [(item.time - start).total_seconds() / 86400 for item in passes],
+            [0.136, 1.43, 15.21],
+            atol=0.01,
+        )
+        second = passes[1].time
+        for delta_v, hours in ((43.5, 47.32), (55, 47.24), (63, 47.19)):
+            flyovers = find_flyovers(
+                orbit,
+                place,
+                second + timedelta(minutes=5),
+                second + timedelta(days=3),
+                swath_width=swath_width,
+                delta_v=delta_v,
+                acceleration=1e-3,
+                min_altitude=200e3,
+            )
+            ahead = [item for item in flyovers if item.phase_change > 0]
+            self.assertAlmostEqual(
+                (ahead[0].time - second).total_seconds() / 3600, hours, delta=0.006
+            )
+            # a drift at a higher altitude, which the paper leaves out, is sooner
+            self.assertLess(flyovers[0].phase_change, 0)
+            self.assertLess(flyovers[0].delta_v, 7)
+
+    def test_two_parks(self):
+        # McGrath et al. (2020): four satellites pass over two parks in 2.5913 days by at
+        # most 10 meters per second, and in less than 3 days by 2.045
+        start = datetime(1991, 1, 1, tzinfo=timezone.utc)
+        flyovers = [
+            [
+                flyover
+                for k in range(4)
+                for flyover in find_flyovers(
+                    CircularOrbit(
+                        mean_altitude=6371e3 + 542.857e3 - EARTH_MEAN_RADIUS,
+                        inclination=60,
+                        right_ascension_ascending_node=180 * (k // 2),
+                        true_anomaly=180 * (k % 2),
+                        epoch=start,
+                    ),
+                    place,
+                    start,
+                    start + timedelta(days=4),
+                    swath_width=100e3,
+                    delta_v=10,
+                    acceleration=3.5e-4 / 3,
+                )
+            ]
+            for place in (
+                Point(latitude=57.120, longitude=-3.645),
+                Point(latitude=37.835, longitude=-119.545),
+            )
+        ]
+        first = [min(part, key=lambda item: item.time) for part in flyovers]
+        self.assertEqual(first[0].delta_v, 0)
+        self.assertAlmostEqual(
+            (first[1].time - start).total_seconds() / 86400, 2.5913, 3
+        )
+        self.assertAlmostEqual(first[1].delta_v, 2.045, 1)
+        alone = min(item.time for item in flyovers[1] if item.delta_v == 0)
+        self.assertAlmostEqual((alone - start).total_seconds() / 86400, 3.09, 2)
+
+    def test_observed(self):
+        # each flyover is observed from the orbit of its transfer
+        instrument = Instrument(name="Camera", field_of_regard=18).with_swath_width(
+            500e3, 160e3
+        )
+        flyovers = _find(days=5)
+        self.assertGreater(len(flyovers), 6)
+        for flyover in flyovers:
+            transfer = flyover.get_transfer()
+            self.assertLessEqual(transfer.end, flyover.time + timedelta(seconds=2))
+            self.assertAlmostEqual(transfer.delta_v, flyover.delta_v, delta=0.1)
+            satellite = Satellite(
+                name="Imager", orbit=transfer.orbit, instruments=[instrument]
+            )
+            looks = collect_observations(
+                PLACE,
+                satellite,
+                flyover.time - timedelta(minutes=5),
+                flyover.time + timedelta(minutes=5),
+            )
+            self.assertEqual(len(looks), 1)
+            error = (looks.epoch[0] - flyover.time).total_seconds()
+            self.assertLess(abs(error), 20)
+            self.assertLess(flyover.distance, 75e3 + 1)
+
+    def test_without_maneuver(self):
+        # the passes of no maneuver are those that the satellite makes by itself
+        satellite = Satellite(
+            name="Imager",
+            orbit=_orbit(),
+            instruments=[
+                Instrument(name="Camera").with_swath_width(500e3, 1000e3),
+            ],
+        )
+        looks = collect_observations(PLACE, satellite, START, START + timedelta(days=7))
+        flyovers = _find(swath_width=1000e3, delta_v=0)
+        self.assertEqual(len(flyovers), len(looks))
+        for flyover in flyovers:
+            self.assertEqual(flyover.delta_v, 0)
+            self.assertEqual(flyover.phase_change, 0)
+            self.assertEqual(flyover.get_transfer().maneuvers, [])
+            self.assertLess(
+                (looks.epoch - flyover.time).abs().min(), timedelta(seconds=20)
+            )
+
+    def test_least_delta_v(self):
+        # no other position along the orbit passes the place in the window for less
+        flyovers = [item for item in _find(days=4) if item.delta_v > 0]
+        self.assertGreater(len(flyovers), 2)
+        for flyover in flyovers[:3]:
+            transfer = plan_transfer(
+                _orbit(),
+                START,
+                phase_change=(flyover.phase_change + 180) % 360 - 180,
+                duration=flyover.time - START,
+            )
+            self.assertAlmostEqual(transfer.delta_v, flyover.delta_v, delta=0.1)
+            # (less of a change does not reach the swath)
+            self.assertGreater(flyover.distance, 74e3)
+
+    def test_limit(self):
+        every = _find()
+        within = _find(delta_v=10)
+        self.assertTrue(all(item.delta_v <= 10 for item in within))
+        self.assertEqual(
+            len({item.time.date() for item in within if item.delta_v < 9}),
+            len({item.time.date() for item in every if item.delta_v < 9}),
+        )
+        # more delta-v is never later, and the soonest within a limit uses it
+        soonest = [
+            _find(delta_v=limit, swath_width=1000e3)[0].time for limit in (0, 5, 40)
+        ]
+        self.assertEqual(soonest, sorted(soonest, reverse=True))
+        self.assertEqual(
+            [item.time for item in within], sorted(item.time for item in within)
+        )
+
+    def test_min_altitude(self):
+        # a satellite that may not go lower can only fall behind
+        for flyover in _find(min_altitude=500e3):
+            self.assertLessEqual(flyover.phase_change, 0)
+            self.assertGreaterEqual(flyover.get_transfer().drift_altitude, 499e3)
+
+    def test_sunlit(self):
+        flyovers = _find(sunlit=True)
+        self.assertLess(len(flyovers), len(_find()))
+        for flyover in flyovers:
+            # (Los Angeles is about 8 hours behind)
+            hour = (flyover.time - timedelta(hours=7, minutes=53)).hour
+            self.assertTrue(6 <= hour < 18, hour)
+
+    def test_out_of_reach(self):
+        self.assertEqual(_find(place=Point(latitude=80, longitude=0)), [])
+        # a place near the highest latitude is passed once a day, for longer
+        edge = _find(place=Point(latitude=60, longitude=0), days=3)
+        self.assertEqual(len(edge), 3)
+        # an equatorial orbit always passes over the equator, and nowhere else
+        flyover = _find(_orbit(inclination=0), place=Point(latitude=0, longitude=5))[0]
+        self.assertEqual(flyover.delta_v, 0)
+        self.assertLess(flyover.time, START + timedelta(hours=2))
+        self.assertEqual(_find(_orbit(inclination=0)), [])
+
+    def test_later_start(self):
+        # from the orbit of another transfer
+        orbit = plan_transfer(_orbit(), START, phase_change=30, delta_v=10).orbit
+        self.assertIsInstance(orbit, GeneralPerturbationsOrbit)
+        start = START + timedelta(days=5)
+        flyover = find_flyovers(
+            orbit, PLACE, start, start + timedelta(days=4), swath_width=150e3
+        )[0]
+        self.assertGreaterEqual(flyover.time, start)
+        self.assertGreater(len(flyover.get_transfer().orbit.elements), 1)
+
+    def test_invalid(self):
+        for options in (
+            {"swath_width": 0},
+            {"delta_v": -1},
+            {"acceleration": 0},
+            {"days": -1},
+        ):
+            with self.subTest(**options), self.assertRaises(ValueError):
+                _find(**options)
+        with self.assertRaises(OrbitError):
+            _find(MolniyaOrbit(epoch=START, perigee_altitude=600e3))
+        with self.assertRaises(ValueError):
+            find_flyovers(
+                _orbit(),
+                PLACE,
+                START.replace(tzinfo=None),
+                START + timedelta(days=1),
+                swath_width=1e5,
+            )

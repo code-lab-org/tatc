@@ -3,7 +3,8 @@ Sizing of spacecraft for pre-Phase A studies: the delta-v budgets of their
 orbits (raising, holding against drag, station-keeping, and disposal), the propellant of those
 budgets, the mass and power of spacecraft sized from their payloads, the
 power of electric thrusters, solar arrays and batteries, the risk of
-collision with orbital debris, and the transfers of satellites between orbits and along them.
+collision with orbital debris, and the transfers of satellites between orbits and
+along them, such as to pass over a place, or their launches to do so.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -30,6 +31,8 @@ from .eclipses import (
     compute_eclipse_fraction,
     compute_longest_eclipse_fraction,
 )
+from .flyovers import Flyover, find_flyovers
+from .launches import LaunchPlan, compute_launch_orbit, plan_launch
 from .loads import DutyCycles, LoadItem, PowerBudget
 from .orbits import LIFETIME_HORIZON, MAX_ECCENTRICITY, OrbitError
 from .phasing import compute_drag_phasing_time
@@ -102,10 +105,15 @@ __all__ = [
     "StationKeeping",
     "StationKeepingBudget",
     "compute_station_keeping",
+    "Flyover",
+    "LaunchPlan",
     "OrbitManeuver",
     "OrbitTransfer",
+    "compute_launch_orbit",
+    "find_flyovers",
     "get_argument_of_latitude",
     "get_mean_elements",
+    "plan_launch",
     "plan_launch_transfers",
     "plan_plane_change",
     "plan_transfer",

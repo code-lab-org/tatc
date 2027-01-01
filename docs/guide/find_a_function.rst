@@ -202,6 +202,12 @@ Mission Design and Trade Studies
    * - Which satellites should maneuver to see more of a storm or a fire, when, and for how much propellant?
      - :py:obj:`~tatc.tradespace.ManeuverPlanner`, :py:obj:`~tatc.tradespace.ManeuverPlan`
      - :doc:`/validation/coverage/ValidateManeuversStorms`
+   * - How soon can a satellite in orbit, or one launched on demand, pass over a place?
+     - :py:obj:`~tatc.sizing.find_flyovers`, :py:obj:`~tatc.sizing.plan_launch`
+     - :doc:`/validation/orbits/ValidateFlyoversLaunches`
+   * - Should events be met with more satellites, maneuvers, or launches on demand?
+     - :py:obj:`~tatc.tradespace.compare_responses`, :py:obj:`~tatc.tradespace.ResponseOption`
+     - :doc:`/examples/response/CompareResponses`
    * - How much mass and power with margins, and with loads by activity?
      - :py:obj:`~tatc.sizing.SpacecraftSizing`, :py:obj:`~tatc.sizing.MassBudget`, :py:obj:`~tatc.sizing.PowerBudget`
      - :doc:`/examples/sizing/SizeSpacecraft`

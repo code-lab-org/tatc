@@ -326,6 +326,23 @@ Maneuvers for Events
 .. autoclass:: tatc.tradespace.ManeuverPlan
    :members: delta_v
 
+Responses to Events
+-------------------
+
+.. automodule:: tatc.tradespace.missions.event_options
+   :no-members:
+
+.. autofunction:: tatc.tradespace.compare_responses
+
+.. autoclass:: tatc.tradespace.ResponseOption
+
+.. autoclass:: tatc.tradespace.ManeuverOnDemand
+
+.. autoclass:: tatc.tradespace.LaunchOnDemand
+
+.. autoclass:: tatc.tradespace.ResponseComparison
+   :members: summarize, compute_annual_costs
+
 Cost-Estimating Relationships
 -----------------------------
 

@@ -134,6 +134,13 @@ from .processes import (
     Threshold,
 )
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
+from .missions.event_options import (
+    LaunchOnDemand,
+    ManeuverOnDemand,
+    ResponseComparison,
+    ResponseOption,
+    compare_responses,
+)
 from .missions.histories import summarize_scenarios
 from .missions.maneuvers import ManeuverPlan, ManeuverPlanner
 from .missions.plans import Failures, MissionPlan
@@ -199,6 +206,7 @@ __all__ = [
     "Subset",
     "Uncertain",
     "build_constellation",
+    "compare_responses",
     "configure",
     "count_planes",
     "count_satellites",
@@ -227,8 +235,12 @@ __all__ = [
     "GeometricBrownianMotion",
     "LaunchCost",
     "LogisticGrowth",
+    "LaunchOnDemand",
+    "ManeuverOnDemand",
     "ManeuverPlan",
     "ManeuverPlanner",
+    "ResponseComparison",
+    "ResponseOption",
     "MissionPlan",
     "MissionTransfers",
     "ObservationStudy",

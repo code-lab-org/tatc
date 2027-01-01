@@ -1,0 +1,451 @@
+"""
+Maneuvers of satellites to pass over a place on the ground sooner, such as that of
+an event, by a drift along their orbit.
+
+The plane of an orbit passes over a place about twice a day, whatever its satellites
+do within it. A maneuver only brings a satellite to the right position along its
+orbit at one of those times: the soonest flyovers need the most delta-v, and those
+of later days less, until one that needs none.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from functools import lru_cache
+from typing import NamedTuple
+
+import numpy as np
+import numpy.typing as npt
+
+from .._core.time import check_time_window, get_elapsed_time, shift_time
+from ..constants import EARTH_MEAN_RADIUS
+from ..schemas import GroundStation, Point
+from ..schemas.orbit import AllOrbits
+from ._ground_passes import Ground, Window, get_node_rate, select_daylight
+from .transfers import (
+    OrbitTransfer,
+    _build_transfer,
+    _check_arguments,
+    _get_active_elements,
+    _get_rates,
+    _Move,
+    _Plan,
+    _Problem,
+    get_mean_elements,
+)
+
+_STEPS = 20
+"""The steps of the orbit in each spiral (the default of `plan_transfer`)."""
+
+_SLACK = 1e-3
+"""The fraction of a limit of the delta-v left for the rounding of the plans."""
+
+_REFINEMENTS = 3
+"""The refinements of the altitude of a drift that takes a given time."""
+
+_SOONER = 1.0
+"""The least time (seconds) by which a flyover of more delta-v is sooner."""
+
+
+class _Drifts(NamedTuple):
+    """
+    The drifts of a satellite at altitudes on one side of its own, in order from its
+    own: the change of its position along its orbit by each for the time it takes.
+    """
+
+    axes: npt.NDArray
+    """The semimajor axis (meters) of each altitude."""
+    delta_v: npt.NDArray
+    """The delta-v (meters per second) to drift at each altitude and return."""
+    durations: npt.NDArray
+    """The time (seconds) that the maneuvers take."""
+    gains: npt.NDArray
+    """The change of the phase (degrees, without sign) by the maneuvers."""
+    rates: npt.NDArray
+    """The rate of the change of the phase (degrees per second) by the drift."""
+    node_ratio: float
+    """The change of the node for each degree of the change of the phase (nearly the
+    same at all altitudes)."""
+
+    def get_phases(self, seconds: float) -> npt.NDArray:
+        """
+        Gets the greatest change of the phase (degrees) at each altitude for which
+        there is time.
+        """
+        count = int(np.searchsorted(self.durations, seconds, side="right"))
+        return self.gains[:count] + self.rates[:count] * (
+            seconds - self.durations[:count]
+        )
+
+    def get_delta_v(self, phase: float, seconds: float) -> float:
+        """
+        Gets the least delta-v of a change of the phase (degrees) within a time
+        (infinite if there is none).
+        """
+        phases = self.get_phases(seconds)
+        if len(phases) == 0 or phases[-1] < phase:
+            return math.inf
+        return float(np.interp(phase, phases, self.delta_v[: len(phases)]))
+
+    def get_phase(self, delta_v: float, seconds: float) -> float:
+        """Gets the greatest change of the phase (degrees) within limits."""
+        phases = self.get_phases(seconds)
+        if len(phases) == 0:
+            return 0.0
+        return float(np.interp(delta_v, self.delta_v[: len(phases)], phases))
+
+    def plan(self, problem: _Problem, phase: float, seconds: float) -> _Plan:
+        """Plans the change of the phase (degrees) that takes a time (or all of it)."""
+        phases = self.get_phases(seconds)
+        axis = float(np.interp(phase, phases, self.axes[: len(phases)]))
+        for _ in range(_REFINEMENTS):
+            plan = self._plan_at(problem, phase, axis)
+            if plan.semimajor_axis == problem.initial:
+                break
+            # (a drift of an altitude further from its own takes less time by as much)
+            time = plan.duration
+            axis += (axis - problem.initial) * (time / seconds - 1)
+        return self._plan_at(problem, phase, axis)
+
+    @staticmethod
+    def _plan_at(problem: _Problem, phase: float, axis: float) -> _Plan:
+        """Plans a change of the phase (degrees) by a drift at a semimajor axis."""
+        departure = problem.move(problem.initial, axis, False)
+        arrival = problem.move(axis, problem.final, True)
+        if phase == 0:
+            return _Plan(problem.initial, 0.0, _Move([], 0.0), _Move([], 0.0))
+        rates = problem.relative_rates(axis, problem.inclination)
+        _, gained = problem.gain(departure.segments + arrival.segments)
+        coast = (phase - abs(gained)) / abs(rates.latitude)
+        return _Plan(axis, max(coast, 0.0), departure, arrival)
+
+
+@lru_cache(maxsize=256)
+def _get_drifts(problem: _Problem, lowest: float) -> tuple[_Drifts, _Drifts]:
+    """
+    Gets the drifts of a satellite at lower altitudes, by which it moves ahead, and
+    at higher ones, by which it falls behind.
+    """
+    axes = problem.candidates(lowest)
+    sides = (
+        [axis for axis in reversed(axes) if axis <= problem.initial],
+        [axis for axis in axes if axis >= problem.initial],
+    )
+    drifts = []
+    for side in sides:
+        rows = []
+        for axis in side:
+            moves = problem.move(problem.initial, axis, False), problem.move(
+                axis, problem.final, True
+            )
+            rates = problem.relative_rates(axis, problem.inclination)
+            _, phase = problem.gain(moves[0].segments + moves[1].segments)
+            rows.append(
+                (
+                    axis,
+                    sum(move.delta_v for move in moves),
+                    sum(move.duration for move in moves),
+                    abs(phase),
+                    abs(rates.latitude),
+                )
+            )
+        # the ratio, of a small change of the altitude
+        edge = problem.relative_rates(
+            problem.initial + (-1e3 if side[-1] < problem.initial else 1e3),
+            problem.inclination,
+        )
+        drifts.append(
+            _Drifts(*np.array(rows, dtype=float).T, edge.node / edge.latitude)
+        )
+    return drifts[0], drifts[1]
+
+
+@dataclass(frozen=True)
+class Flyover:
+    """
+    A flyover of a place by a satellite, and the least delta-v with which it may be
+    made (see `find_flyovers`).
+    """
+
+    time: datetime
+    """datetime.datetime: The time at which the satellite passes the place."""
+    delta_v: float
+    """float: The delta-v (meters per second), zero if no maneuver is needed."""
+    phase_change: float
+    """float: The change of the position along the orbit (degrees) by the maneuver,
+    relative to the satellite without it: positive ahead (an earlier pass), by a drift
+    at a lower altitude, and negative behind."""
+    ascending: bool
+    """bool: Whether the satellite passes northward."""
+    distance: float
+    """float: The distance (meters) of the place from the ground track."""
+    _orbit: AllOrbits = field(repr=False)
+    _start: datetime = field(repr=False)
+    _problem: _Problem = field(repr=False)
+    _lowest: float = field(repr=False)
+
+    def get_transfer(self) -> OrbitTransfer:
+        """
+        Gets the maneuver, whose `orbit` follows the satellite before, during, and
+        after it, such as to analyze what it observes.
+
+        Returns:
+            OrbitTransfer: the transfer (without maneuvers, if none is needed)
+        """
+        seconds = get_elapsed_time(self._start, self.time).total_seconds()
+        ahead, behind = _get_drifts(self._problem, self._lowest)
+        return _build_transfer(
+            self._problem,
+            (ahead if self.phase_change > 0 else behind).plan(
+                self._problem, abs(self.phase_change), seconds
+            ),
+            *_get_active_elements(self._orbit.to_gp_orbit(), self._start),
+            self._start,
+        )
+
+
+class _Pass(NamedTuple):
+    """A flyover, by its time (seconds) and its change of the phase (degrees)."""
+
+    seconds: float
+    phase: float
+    latitude: float
+    delta_v: float
+
+
+def _find_passes(
+    window: Window,
+    latitude: float,
+    rates: tuple[float, float],
+    drifts: tuple[_Drifts, _Drifts],
+    limit: float | None,
+) -> list[_Pass]:
+    """
+    Finds the flyovers in a window of the plane over a place: that of the least
+    delta-v and, if sooner, the soonest within a limit of the delta-v. The satellite
+    is at an argument of latitude (degrees) at zero, which changes at the first of the
+    rates (degrees per second), and the place passes at the second.
+    """
+    motion, turning = rates
+    # the phase by which the satellite is behind at each time, which decreases
+    behind = window.latitudes - latitude - motion * window.seconds
+    first, last = float(behind[0]), float(behind[-1])
+
+    def at(phase: float) -> tuple[float, float]:
+        """Gets the time and argument of latitude at which it is behind by a phase."""
+        seconds = float(np.interp(-phase, -behind, window.seconds))
+        return seconds, float(np.interp(seconds, window.seconds, window.latitudes))
+
+    turns = math.floor(first / 360)
+    if 360 * turns >= last:
+        seconds, where = at(360 * turns)
+        passes = [_Pass(seconds, 0.0, where, 0.0)]
+        needed = first - 360 * turns
+    else:
+        passes = []
+        needed = first % 360
+    options = []
+    for drift, sign, edge in (
+        # ahead, by the end of the window, or behind, from its start
+        (drifts[0], 1, last),
+        (drifts[1], -1, first),
+    ):
+        # the node also drifts, by which the plane passes later or sooner
+        scale = 1 + motion * drift.node_ratio / turning
+        shift = drift.node_ratio / turning
+        if not passes:
+            phase = (edge % 360 if sign > 0 else 360 - edge % 360) / scale
+            seconds, where = at(edge)
+            seconds += sign * phase * shift
+            delta_v = drift.get_delta_v(phase, seconds)
+            if math.isfinite(delta_v):
+                options.append(_Pass(seconds, sign * phase, where, delta_v))
+    if options:
+        passes = [min(options, key=lambda item: item.delta_v)]
+    if limit is None:
+        return passes
+    passes = [item for item in passes if item.delta_v <= limit]
+    if not passes:
+        return []
+    # the soonest: from the start of the window, if the satellite may fall behind to
+    # it, or else as far ahead of its own pass as the limit allows
+    sooner = []
+    drift = drifts[1]
+    phase = (360 - first % 360) / (1 + motion * drift.node_ratio / turning)
+    delta_v = drift.get_delta_v(phase, float(window.seconds[0]))
+    if delta_v <= limit:
+        sooner.append(
+            _Pass(
+                float(window.seconds[0]) - phase * drift.node_ratio / turning,
+                -phase,
+                float(window.latitudes[0]),
+                delta_v,
+            )
+        )
+    drift = drifts[0]
+    scale = 1 + motion * drift.node_ratio / turning
+    seconds = passes[0].seconds
+    for _ in range(3):
+        phase = min(drift.get_phase(limit, seconds), needed / scale)
+        seconds, where = at(first - needed + phase * scale)
+        seconds += phase * drift.node_ratio / turning
+    delta_v = drift.get_delta_v(phase, seconds)
+    if phase > 0 and delta_v <= limit * (1 + _SLACK):
+        sooner.append(_Pass(seconds, phase, where, delta_v))
+    best = min(sooner, key=lambda item: item.seconds, default=None)
+    if best is not None and best.seconds < passes[0].seconds - _SOONER:
+        passes.insert(0, best)
+    return passes
+
+
+def find_flyovers(
+    orbit: AllOrbits,
+    place: Point | GroundStation,
+    start: datetime,
+    end: datetime,
+    *,
+    swath_width: float,
+    delta_v: float | None = None,
+    acceleration: float | None = None,
+    min_altitude: float = 300e3,
+    sunlit: bool = False,
+) -> list[Flyover]:
+    """
+    Finds the times at which a satellite may pass over a place, if it maneuvers along
+    its orbit from a start, and the least delta-v that each needs.
+
+    The plane of the satellite's orbit passes over the place about twice a day (once
+    as it ascends, and once as it descends), for as long as the Earth takes to turn by
+    the width of the swath. To pass over the place then, the satellite must be at the
+    right position along its orbit. It moves to a lower altitude, where it drifts
+    ahead, or to a higher one, where it falls behind, and returns to its own altitude
+    by the flyover, as it must to observe with the same swath (the maneuver of McGrath
+    and Macdonald, 2016, "Analytical Low-Thrust Satellite Maneuvers for Rapid Ground
+    Target Revisit"). Such a maneuver cannot bring the plane over the place sooner,
+    which would need the far costlier change of a plane (`plan_plane_change`).
+
+    For each such time, the flyover of the least delta-v is given, which is zero if the
+    satellite passes without a maneuver. With a limit (`delta_v`), only flyovers
+    within it are, and also the soonest within it, if sooner than that of the least
+    delta-v (by minutes, or up to an orbit for a wide swath). The first of the result
+    is thus the soonest flyover within the limit.
+
+    The flyovers follow from the mean motion of the orbit, and differ by some
+    kilometers and seconds from those that it is propagated to. One of the least
+    delta-v passes with the place at the edge of the swath: give a width somewhat less
+    than that of the instrument (such as by 10 kilometers) to have it in view. As for
+    `plan_transfer`, drag is not counted.
+
+    Args:
+        orbit (AllOrbits): The orbit, near-circular.
+        place (Point | GroundStation): The place.
+        start (datetime.datetime): The time from which the satellite may maneuver.
+        end (datetime.datetime): The latest time of the flyovers.
+        swath_width (float): The width (meters) of the swath, centered on the ground
+            track, in which the place is to be.
+        delta_v (float | None): The most delta-v (meters per second) of a maneuver, or
+            `None` for the least of each flyover, whatever it is.
+        acceleration (float | None): The acceleration (meters per second squared) of
+            continuous thrust, or `None` for impulses.
+        min_altitude (float): The least altitude (meters) at which to drift.
+        sunlit (bool): Whether the place must be in sunlight.
+
+    Returns:
+        list[Flyover]: the flyovers, in order of their times
+
+    Raises:
+        OrbitError: If the orbit is not near-circular, or has a period of 225 minutes
+            or longer (a `ValueError`).
+        ValueError: If the swath width is not positive, or a limit or a time is
+            invalid.
+
+    Example:
+        The flyovers of Los Angeles within a week for at most 20 meters per second::
+
+            from datetime import datetime, timedelta, timezone
+
+            from tatc.schemas import CircularOrbit, Point
+            from tatc.sizing import find_flyovers
+
+            start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            flyovers = find_flyovers(
+                CircularOrbit(mean_altitude=500e3, inclination=51.6, epoch=start),
+                Point(latitude=34.05, longitude=-118.24),
+                start,
+                start + timedelta(days=7),
+                swath_width=100e3,
+                delta_v=20,
+            )
+            flyovers[0].time, flyovers[0].delta_v
+    """
+    check_time_window(start, end)
+    element = get_mean_elements(orbit, start)
+    axis = float(element.get_semimajor_axis())
+    _check_arguments(
+        element.eccentricity,
+        axis,
+        axis,
+        {"acceleration": acceleration},
+        _STEPS,
+    )
+    if delta_v is not None and delta_v < 0:
+        raise ValueError("delta_v must not be negative")
+    problem = _Problem(
+        initial=axis,
+        final=axis,
+        inclination=element.inclination,
+        final_inclination=element.inclination,
+        eccentricity=element.eccentricity,
+        node=None,
+        phase=None,
+        acceleration=acceleration,
+        steps=_STEPS,
+    )
+    drifts = _get_drifts(problem, EARTH_MEAN_RADIUS + min_altitude)
+    motion = _get_rates(axis, element.inclination, element.eccentricity)
+    ground = Ground.at(place, axis - EARTH_MEAN_RADIUS, swath_width)
+    turning = get_node_rate(motion.node)
+    angle = ground.get_right_ascension(start) - element.ra_of_asc_node
+    windows = ground.get_windows(
+        element.inclination,
+        angle,
+        turning,
+        0.0,
+        get_elapsed_time(start, end).total_seconds(),
+    )
+    if sunlit:
+        windows = select_daylight(windows, place, start)
+    limit = None if delta_v is None else delta_v * (1 - _SLACK)
+    flyovers = []
+    for window in windows:
+        for item in _find_passes(
+            window,
+            element.arg_of_pericenter + element.mean_anomaly,
+            (motion.latitude, turning),
+            drifts,
+            limit,
+        ):
+            # (the time at which the plane passes, without the drift of the node)
+            drift = drifts[0] if item.phase > 0 else drifts[1]
+            passed = item.seconds - item.phase * drift.node_ratio / turning
+            offset = float(
+                ground.get_offset(element.inclination, angle + turning * passed)
+            )
+            flyovers.append(
+                Flyover(
+                    time=shift_time(start, timedelta(seconds=item.seconds)),
+                    delta_v=item.delta_v,
+                    phase_change=item.phase,
+                    ascending=math.cos(math.radians(item.latitude)) > 0,
+                    distance=math.radians(abs(offset)) * EARTH_MEAN_RADIUS,
+                    _orbit=orbit,
+                    _start=start,
+                    _problem=problem,
+                    _lowest=EARTH_MEAN_RADIUS + min_altitude,
+                )
+            )
+    return sorted(flyovers, key=lambda item: item.time)

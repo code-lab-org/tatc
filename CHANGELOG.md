@@ -17,6 +17,10 @@ Added:
  - Function `configure` also configures the fields of a dataclass that are dataclasses, from the groups of values of their names, and gives a field the value of the branch that a choice chose.
  - Function `compute_drag_phasing_time` (of `tatc.sizing`): the least time in which satellites without propulsion change their relative position along their orbit by differential drag, as to spread a flock deployed together.
  - Maneuvers chosen for the observation of events, such as storms (`tradespace.ManeuverPlanner`): at each of a sequence of decisions, each satellite stays at its place or moves to another along its orbit (or in another orbit plane), within a delta-v budget, so that together they have the events in view for the longest, observe the most of them, or observe them most often. Satellites also observe while they drift to their next place. The `ManeuverPlan` gives the moves and their delta-v, the satellites (whose orbits any analysis follows), and the value observed of each event with and without maneuvers.
+ - Ways to respond to events compared in one study (`tradespace.compare_responses`): each `ResponseOption` has the satellites in orbit and, for each event, may maneuver one of them (`ManeuverOnDemand`) or launch another (`LaunchOnDemand`), if it then observes the event sooner. The `ResponseComparison` gives the response to each event, the quantiles of each option, the delta-v and launches used, and the annual costs by the number of events.
+ - Function `find_flyovers` (of `tatc.sizing`): when a satellite can pass over a place by moving along its orbit, and the least delta-v of each flyover. `Flyover.get_transfer` gives the maneuvers.
+ - Functions `plan_launch` and `compute_launch_orbit` (of `tatc.sizing`): the launch from a site whose satellite passes over a place the soonest, and the orbit that a launch reaches at a time of liftoff.
+ - Option `event_column` of `compute_event_responses`: observations that answer only one event, such as those of a satellite launched for it.
  - Function `plan_plane_change` (of `tatc.sizing`): the change of the orbit plane of a satellite by one burn where the planes cross.
  - Option `min_elevation_angle` of `collect_observations`: the least elevation angle of a satellite at which it observes a point, whatever its altitude and field of regard.
  - Function `get_mean_elements` (of `tatc.sizing`): the mean elements of an orbit at a time, without drag.
@@ -27,6 +31,8 @@ Added:
  - Validation notebook `ValidatePhasingFlock`: the drag and the phasing by differential drag of two flocks of Planet's satellites, compared with their recorded orbits.
  - Validation notebook `ValidateLaunchOnNeedGPS`: late launches, stand-downs, and launches on need compared with an exact formula, the recorded GPS satellites, launches after failures, and the U.S. Government Accountability Office's prediction of GPS with late satellites.
  - Validation notebook `ValidateSparesCoverage`: the satellites missing and the costs of published spares policies, in simulations of spares and of missions, the drift of parking orbits compared with SGP4, and the coverage of a constellation against the cost of its spares.
+ - Validation notebook `ValidateFlyoversLaunches`: flyovers by maneuvers compared with two published studies, and the orbits of launches on demand with those of 25 recent launches.
+ - Example notebook `CompareResponses`: more satellites, maneuvers, and launches on demand compared on the same events.
  - Validation notebook `ValidateDeploymentCOSMIC`: transfers compared with a published design and with the recorded deployment of COSMIC-1, and the coverage of a mission with transfers with that of the recorded orbits.
 
 Changed:

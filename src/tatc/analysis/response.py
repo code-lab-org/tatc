@@ -52,6 +52,11 @@ RESPONSE_COLUMNS = (
 observations with downlinks)."""
 
 
+_ANY_EVENT = -2
+"""The position of the event of an observation that may answer any (that of one
+which is not among the events is -1)."""
+
+
 def _get_times(values: pd.Series) -> pd.Series:
     """
     Gets times as timezone-aware (UTC) times, of times without time zones in
@@ -95,6 +100,7 @@ def compute_event_responses(
     crosslink_time: timedelta = timedelta(0),
     buffer_time: timedelta = timedelta(0),
     as_intervals: bool = False,
+    event_column: str | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -136,6 +142,12 @@ def compute_event_responses(
     `downlinks`, or at the observation's `downlinked` time, if no earlier
     (otherwise it had been sent before the event, which it does not deliver).
 
+    Some observations may be made only because of an event, such as by a
+    satellite launched for it or moved to observe it (see
+    `tatc.tradespace.compare_responses`). With an `event_column`, which names
+    the event of each such observation, they count for that event alone, as
+    they would not have been made for another at the same place.
+
     Args:
         observations (pandas.DataFrame): The observations, with the
             `target_hash` and time (`time_column`) of each, and optionally
@@ -176,6 +188,10 @@ def compute_event_responses(
         as_intervals (bool): `True` for observations that observe throughout,
             from their `start` to their `end` (without a `time_column`), or
             `False` (default) for observations of one time each.
+        event_column (str | None): The column of the observations with the
+            label (in the index of the events) of the only event that each
+            may answer, missing for those that may answer any, or `None`
+            (default) if all may.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their
@@ -188,10 +204,16 @@ def compute_event_responses(
             no downlinks are given, crosslinks are given without downlinks,
             a time of crosslinks is negative, or observations as intervals
             have no `start` or `end`, end before they start, or are given
-            with a `time_column`.
+            with a `time_column`, or the observations lack the
+            `event_column`, or the events have a repeated label.
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
+    if event_column is not None:
+        if event_column not in observations.columns:
+            raise ValueError(f"the observations have no column {event_column!r}")
+        if not events.index.is_unique:
+            raise ValueError("observations name events by labels, which must differ")
     check_during_contact(during_contact)
     check_durations(crosslink_time=crosslink_time, buffer_time=buffer_time)
     if crosslinks is not None and downlinks is None:
@@ -229,6 +251,11 @@ def compute_event_responses(
         {
             "target_hash": observations["target_hash"].to_numpy(),
             "time": times.array,
+            **(
+                {}
+                if event_column is None
+                else {"answers": _get_answers(observations[event_column], events)}
+            ),
             **({"satellite": satellites} if platforms else {}),
             **({"end": ends.array} if platforms or as_intervals else {}),
             **(
@@ -248,6 +275,11 @@ def compute_event_responses(
         }
     )
     matched = places.merge(looks, on="target_hash")
+    if event_column is not None:
+        matched = matched[
+            (matched["answers"] == _ANY_EVENT)
+            | (matched["answers"] == matched["event"])
+        ]
     if as_intervals:
         # an event that begins during an observation is observed at once (but
         # not by one without a start, whose maximum would be the onset)
@@ -320,6 +352,15 @@ def compute_event_responses(
     for name, values in columns.items():
         result[name] = pd.Series(values, index=events.index)
     return result
+
+
+def _get_answers(labels: pd.Series, events: gpd.GeoDataFrame) -> np.ndarray:
+    """
+    Gets the position of the only event that each observation may answer, by its
+    label, or `_ANY_EVENT` for those without one. Labels of other events match none.
+    """
+    positions = events.index.get_indexer(pd.Index(labels))
+    return np.where(labels.isna().to_numpy(), _ANY_EVENT, positions)
 
 
 def _commanded(
