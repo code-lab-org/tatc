@@ -1,6 +1,6 @@
 """
-The spares of a mission by reorder points (see `SparesPolicy` and
-`RestorationPolicy.resupply`): those of each plane, resupplied in orders from the
+The spares of a mission by reorder points, or by a rule (see `SparesPolicy`,
+`OrderPolicy`, and `RestorationPolicy.resupply`): those of each plane, resupplied in orders from the
 ground or from parking orbits that drift under the planes, as a part of the
 simulation of the mission (see `Deployment.simulate`).
 
@@ -23,6 +23,7 @@ from ...sizing.orbits import MAX_ECCENTRICITY
 from ...sizing.transfers import SAME_INCLINATION
 from ...utils.orbital import compute_j2_raan_rate, semimajor_axis_to_orbit_period
 from ..nodes import Infeasible
+from .ordering import OrderPolicy, OrderState, PlaneStock
 
 if TYPE_CHECKING:
     from .deployment import Deployment
@@ -332,13 +333,13 @@ def plan_parking(
 
 
 def check_orders(
-    policy: SparesPolicy, plane: int, satellites: int, capacity: float
+    policy: SparesPolicy | OrderPolicy, plane: int, satellites: int, capacity: float
 ) -> None:
     """
     Checks the orders of spares of a plane.
 
     Args:
-        policy (SparesPolicy): The policy.
+        policy (SparesPolicy | OrderPolicy): The policy.
         plane (int): The plane.
         satellites (int): Its satellites.
         capacity (float): The most satellites of a launch.
@@ -347,6 +348,8 @@ def check_orders(
         ValueError: If the plane orders spares only without satellites.
         Infeasible: If an order from the ground exceeds the capacity of a launch.
     """
+    if isinstance(policy, OrderPolicy):
+        return  # (its orders are split over launches)
     if policy.reorder <= -satellites:
         raise ValueError(
             f"plane {plane} must order spares before all its satellites fail"
@@ -386,6 +389,9 @@ class Stocks:
         # orders that wait for a parking orbit in line with the plane
         self.waiting: list[deque[tuple[int, float]]] = [deque() for _ in range(count)]
         self.ordered = [0] * count
+        # when those of an `OrderPolicy` are expected, the soonest first
+        self.expected: list[list[float]] = [[] for _ in range(count)]
+        self.reviewed: set[int] = set()
         self.seeking = [0] * count
         # the orders of planes on hand in each parking orbit, those that wait for
         # them (by plane), and the orders of the parking orbit from the ground; and
@@ -416,6 +422,15 @@ class Stocks:
             spares = launch.first + launch.satellites - max(built, launch.first)
             if launch.purpose == "deployment" and spares > 0:
                 self.ordered[launch.plane] += spares
+                self._await(launch.plane, launch.time, spares)
+        for launch in launches:
+            if launch.plane not in self.reviewed and isinstance(
+                self.policies[launch.plane], OrderPolicy
+            ):
+                self.reviewed.add(launch.plane)
+                self.simulation.push_stocks(
+                    launch.time, "review", launch.plane, last=True
+                )
 
     def request(self, time: float, plane: int, position: int) -> bool:
         """The satellite of a position is known to have failed, which takes a spare
@@ -452,6 +467,10 @@ class Stocks:
         if plane in self.simulation.retired:
             return
         policy = self.policies[plane]
+        if isinstance(policy, OrderPolicy):
+            if policy.review_years is None:
+                self._decide(time, plane)
+            return
         self._forget(plane)
         while (
             self.simulation.spares[plane]
@@ -460,7 +479,7 @@ class Stocks:
             <= policy.reorder
         ):
             if not policy.parking_orbits:
-                if not self.simulation.order_spares(time, plane, policy.order):
+                if self.simulation.order_spares(time, plane, policy.order) is None:
                     return
                 self.ordered[plane] += policy.order
                 continue
@@ -472,9 +491,61 @@ class Stocks:
                 if self.seeking[plane] == 1:
                     self._seek(time, plane)
 
+    def _await(self, plane: int, arrival: float, count: int) -> None:
+        """Spares ordered for a plane are expected."""
+        self.expected[plane] = sorted([*self.expected[plane], *[arrival] * count])
+
+    def review(self, time: float, plane: int) -> None:
+        """A plane that orders spares by a rule decides as it is launched, and then at
+        each review, if it has any."""
+        if plane in self.simulation.retired:
+            return
+        self._decide(time, plane)
+        years = self.policies[plane].review_years
+        if years is not None:
+            self.simulation.push_stocks(time + years, "review", plane, last=True)
+
+    def _state(self, time: float, plane: int) -> OrderState:
+        """What the rule of a plane knows."""
+        deployment = self.simulation.deployment
+        for other in range(len(deployment.planes)):
+            self._forget(other)
+        return OrderState(
+            time=time - self.begin,
+            remaining=self.end - time,
+            plane=plane,
+            satellites=deployment.planes[plane].satellites,
+            missing=len(self.waiting[plane]),
+            spares=self.simulation.spares[plane],
+            ordered=tuple(max(when - time, 0.0) for when in self.expected[plane]),
+            ages=self.simulation.get_ages(time, plane),
+            planes=tuple(
+                PlaneStock(
+                    item.satellites - len(self.waiting[other]),
+                    self.simulation.spares[other],
+                    self.ordered[other],
+                )
+                for other, item in enumerate(deployment.planes)
+            ),
+        )
+
+    def _decide(self, time: float, plane: int) -> None:
+        """A plane orders as many spares as its rule decides."""
+        count = self.policies[plane].decide(self._state(time, plane))
+        capacity = self.simulation.manifest.capacity(plane)
+        while count > 0:
+            size = int(min(count, capacity))
+            arrival = self.simulation.order_spares(time, plane, size)
+            if arrival is None:
+                return
+            self.ordered[plane] += size
+            self._await(plane, arrival, size)
+            count -= size
+
     def arrive(self, time: float, plane: int, count: int) -> None:
         """Spares ordered arrive in a plane, unless it is retired meanwhile."""
         self.ordered[plane] -= count
+        del self.expected[plane][:count]
         if plane in self.simulation.retired:
             return
         self.simulation.store_spares(time, plane, count)
@@ -487,6 +558,7 @@ class Stocks:
     def replace(self, time: float, plane: int, count: int) -> None:
         """The spares of a plane are known to be lost in their launch."""
         self.ordered[plane] -= count
+        del self.expected[plane][:count]
         self.order(time, plane)
 
     def _later(self, time: float, action: str, *payload: Any) -> None:
@@ -553,9 +625,10 @@ class Stocks:
             + policy.parking_order * self.coming[parking]
             <= policy.parking_reorder
         ):
-            if not self.simulation.order_spares(
+            arrival = self.simulation.order_spares(
                 time, item.plane, policy.launch_size, parking
-            ):
+            )
+            if arrival is None:
                 return
             self.coming[parking] += 1
 

@@ -1472,9 +1472,11 @@ class _Simulation:
 
     # --- spares ordered by reorder points (see `Stocks`)
 
-    def push_stocks(self, time: float, action: str, *payload: Any) -> None:
-        """Schedules an action of the stocks of spares."""
-        self._push(time, "stocks", action, *payload)
+    def push_stocks(
+        self, time: float, action: str, *payload: Any, last: bool = False
+    ) -> None:
+        """Schedules an action of the stocks of spares (after others at its time)."""
+        self._push(time, "stocks", action, *payload, rank=int(last))
 
     def _on_stocks(self, time: float, action: str, *payload: Any) -> None:
         """The stocks of spares act."""
@@ -1487,6 +1489,16 @@ class _Simulation:
         if slot.worn is not None:
             return slot.worn
         return slot.down if slot.up is None else None
+
+    def get_ages(self, time: float, plane: int) -> tuple[float, ...]:
+        """The time since the launch of each satellite that operates in a plane."""
+        slots = (
+            self.slots[plane, position]
+            for position in range(self.deployment.planes[plane].satellites)
+        )
+        return tuple(
+            time - slot.craft.launched for slot in slots if slot.up is not None
+        )
 
     def store_spares(self, time: float, plane: int, count: int) -> None:
         """Spares wait in a plane, or take the places that wait for them."""
@@ -1506,15 +1518,17 @@ class _Simulation:
 
     def order_spares(
         self, time: float, plane: int, count: int, parking: int | None = None
-    ) -> bool:
+    ) -> float | None:
         """Orders spares of a plane from the ground (or of a parking orbit for the
-        planes of its type), which share a launch, returning whether they are
-        produced (see `_order`)."""
+        planes of its type), which share a launch, returning when they are expected, or
+        `None` if they are not produced (see `_order`)."""
         kind = self.deployment.planes[plane].kind
         ready = self._order(time, kind, "spare", plane, count, parking)
-        if ready is not None:
-            self._book(plane, kind, ready, ("spare",), count, parking)
-        return ready is not None
+        if ready is None:
+            return None
+        _, arrival = self._next_use(plane, ready, count, parking)
+        self._book(plane, kind, ready, ("spare",), count, parking)
+        return arrival
 
     def _line(self, plane: int, parking: int | None) -> int:
         """The index of the launches of restorations and spares of a plane, or to a

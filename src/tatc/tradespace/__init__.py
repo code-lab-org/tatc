@@ -144,7 +144,9 @@ from .missions.event_options import (
 from .missions.histories import summarize_scenarios
 from .missions.maneuvers import ManeuverPlan, ManeuverPlanner
 from .missions.plans import Failures, MissionPlan
+from .missions.ordering import OrderPolicy, OrderState, ReorderRule
 from .missions.propellant import DeltaVUse, PropellantSupply
+from .missions.replenishment import OrderPlan, OrderTable, ReplenishmentModel
 from .missions.servicing import ServicingPolicy
 from .missions.transfers import MissionTransfers
 from .plotting import (
@@ -262,6 +264,12 @@ __all__ = [
     "RecordedDelay",
     "ResponseMetrics",
     "RestorationPolicy",
+    "OrderPolicy",
+    "OrderState",
+    "OrderPlan",
+    "OrderTable",
+    "ReorderRule",
+    "ReplenishmentModel",
     "ResultStore",
     "Revenue",
     "SatelliteCache",

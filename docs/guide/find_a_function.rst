@@ -187,6 +187,9 @@ Mission Design and Trade Studies
    * - Is it worth repairing and refueling satellites in orbit, and how many servicers does it take?
      - :py:obj:`~tatc.tradespace.ServicingPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `servicing`), :py:obj:`~tatc.tradespace.evaluate_spares`, :py:obj:`~tatc.tradespace.simulate_spares` (their `servicing`)
      - :doc:`/validation/trade_studies/ValidateServicing`
+   * - When should failed satellites be replaced, given how many are left and how long the mission lasts?
+     - :py:obj:`~tatc.tradespace.ReplenishmentModel`, :py:obj:`~tatc.tradespace.OrderPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `resupply`)
+     - :doc:`/validation/trade_studies/ValidateAdaptiveOrders`
    * - How many spares should each plane have, from where, and what does the constellation see with them?
      - :py:obj:`~tatc.tradespace.SparesPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `resupply`), :py:obj:`~tatc.tradespace.evaluate_spares`, :py:obj:`~tatc.tradespace.simulate_spares`
      - :doc:`/validation/trade_studies/ValidateSparesCoverage`, :doc:`/validation/trade_studies/ValidateSparesMultiEchelon`

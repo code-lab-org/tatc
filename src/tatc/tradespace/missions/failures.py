@@ -32,6 +32,7 @@ import numpy as np
 from ..._core.deprecation import deprecate
 from .delays import Delay, check_delay
 from .events import _per_type, _per_type_values
+from .ordering import OrderPolicy
 from .resupply import SparesPolicy
 from .servicing import ServicingPolicy
 from ..nodes import Categorical
@@ -501,7 +502,8 @@ def _configure_resupply(base: Any, value: Any) -> Any:
     """
     Gets the policy of the spares by reorder points of a design (see `configure`),
     from that of a base policy (the default if it has none): a group of the values of
-    a `SparesPolicy` (see `spares_space`) configures it, and a group of others gives
+    a `SparesPolicy` (see `spares_space`), or of an `OrderPolicy` if the base policy has
+    one, configures it, and a group of others gives
     that of each type of satellite.
     """
     if isinstance(value, ChoiceValues):
@@ -509,6 +511,8 @@ def _configure_resupply(base: Any, value: Any) -> Any:
     if not isinstance(value, Values):
         return value
     names = {item.name for item in fields(SparesPolicy)}
+    if isinstance(base, OrderPolicy):
+        names = {item.name for item in fields(OrderPolicy)}
     if value and names.isdisjoint(value):
         bases = base if isinstance(base, Mapping) else dict.fromkeys(value, base)
         return {
@@ -581,6 +585,11 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
     `MissionHistory.resupplies`), and are to be sized for the delta-v of their
     transfers (see `get_parking_transfers`), which a plan does not add.
 
+    Instead of reorder points, a rule may decide how many satellites each plane orders
+    from the state of the constellation then, such as the satellites missing, those on
+    order, and the time left (`resupply`, see `OrderPolicy`). `ReplenishmentModel` finds
+    the rule of least expected cost.
+
     The satellites left in a plane may also spread evenly along it, to close
     the gap of one that failed: each has the propellant for a number of moves
     (`respacings`), whether or not failed satellites are restored. They start
@@ -636,10 +645,10 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
             `None` to compute it from the orbits of the satellites and the
             delta-v of a transfer (see `MissionTransfers.delta_v`), for which
             the satellites are then sized.
-        resupply (SparesPolicy | Mapping[Any, SparesPolicy] | None): The policy of
+        resupply (SparesPolicy | OrderPolicy | Mapping | None): The policy of
             the spares in orbit of every type of satellite, or of each (by type,
-            every type of the deployment), by reorder points, or `None` for the
-            numbers of spares above.
+            every type of the deployment), by reorder points (`SparesPolicy`) or by a
+            rule (`OrderPolicy`), or `None` for the numbers of spares above.
         critical_instruments (Sequence[str]): The names of the instruments without which
             a satellite is replaced, as one that fails.
         anticipation_years (float): How long before a satellite runs out of propellant
@@ -678,9 +687,9 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
     batch_years: float = 0.0
     respacings: int = 0
     respace_years: float | None = None
-    resupply: SparesPolicy | Mapping[Any, SparesPolicy] | None = field(
-        default=None, metadata={CONFIGURE: _configure_resupply}
-    )
+    resupply: (
+        SparesPolicy | OrderPolicy | Mapping[Any, SparesPolicy | OrderPolicy] | None
+    ) = field(default=None, metadata={CONFIGURE: _configure_resupply})
     critical_instruments: Sequence[str] = ()
     anticipation_years: float = 0.0
     servicing: ServicingPolicy | None = field(
@@ -721,8 +730,10 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
         if self.resupply is None:
             return
         for value in _per_type_values(self.resupply):
-            if not isinstance(value, SparesPolicy):
-                raise TypeError(f"resupply must be a SparesPolicy, not {value!r}")
+            if not isinstance(value, (SparesPolicy, OrderPolicy)):
+                raise TypeError(
+                    f"resupply must be a SparesPolicy or an OrderPolicy, not {value!r}"
+                )
         if not self.restore:
             raise ValueError("resupply needs a policy that restores satellites")
         others = _per_type_values(self.orbit_spares)
@@ -732,15 +743,16 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
                 "resupply replaces orbit_spares, ground_spares, and replenish"
             )
 
-    def resupply_of(self, kind: Any) -> SparesPolicy | None:
+    def resupply_of(self, kind: Any) -> SparesPolicy | OrderPolicy | None:
         """
-        Gets the policy of the spares of a type of satellite by reorder points.
+        Gets the policy of the spares of a type of satellite by reorder points, or by a
+        rule.
 
         Args:
             kind (Any): The type.
 
         Returns:
-            SparesPolicy | None: the policy, or `None` without one
+            SparesPolicy | OrderPolicy | None: the policy, or `None` without one
         """
         return _per_type(self.resupply, kind, "resupply")
 

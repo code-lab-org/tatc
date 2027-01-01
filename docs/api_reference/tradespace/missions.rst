@@ -187,6 +187,36 @@ Servicing
 
 .. autoclass:: tatc.tradespace.missions.servicing.Servicing
 
+Orders That Adapt
+=================
+
+.. automodule:: tatc.tradespace.missions.ordering
+   :no-members:
+
+.. autoclass:: tatc.tradespace.OrderPolicy
+   :members: decide
+
+.. autoclass:: tatc.tradespace.OrderState
+   :members: operating, position
+
+.. autoclass:: tatc.tradespace.missions.ordering.PlaneStock
+
+.. autoclass:: tatc.tradespace.ReorderRule
+   :members: get_count
+
+.. automodule:: tatc.tradespace.missions.replenishment
+   :no-members:
+
+.. autoclass:: tatc.tradespace.ReplenishmentModel
+   :members: optimize, optimize_reorder, evaluate, shortages
+
+.. autoclass:: tatc.tradespace.OrderPlan
+   :members: metrics, spares, policy
+
+.. autoclass:: tatc.tradespace.OrderTable
+
+.. autofunction:: tatc.tradespace.missions.replenishment.solve_orders
+
 Delays
 ======
 
