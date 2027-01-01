@@ -1,6 +1,6 @@
 """
 Sizing of spacecraft from their payloads and orbits: the dry mass and power
-of a bus that carries a payload, the propellant of its velocity budget, the
+of a bus that carries a payload, the propellant of its delta-v budget, the
 power of electric thrusters that hold its orbit against drag, its solar
 arrays and battery, and whether its orbit lasts its life and meets its
 disposal rule.
@@ -89,7 +89,7 @@ class SpacecraftSizing(BaseModel):
     mean loads in daylight and in eclipse.
 
     Reviews of early designs expect estimates to grow. The margins of the mass
-    (`mass_growth` and `mass_margin`), loads (`load_margin`), and velocity
+    (`mass_growth` and `mass_margin`), loads (`load_margin`), and delta-v
     (`margin`) are fractions added to the estimates, by default none. The margin
     philosophy of ESA for assessment studies (SRE-PA/2011.097, issue 1.3, 2012)
     adds a growth of 5% (off-the-shelf equipment) to 20% (new equipment) to the
@@ -248,10 +248,10 @@ class SpacecraftSizing(BaseModel):
         + "satellites above low Earth orbit do, or `None` for none.",
     )
     other_delta_v: float = Field(
-        0.0, ge=0, description="The velocity (m/s) of other maneuvers."
+        0.0, ge=0, description="The delta-v (m/s) of other maneuvers."
     )
     margin: float = Field(
-        0.0, ge=0, description="The margin of the velocity budget, as a fraction."
+        0.0, ge=0, description="The margin of the delta-v budget, as a fraction."
     )
     debris_flux: DebrisFlux | None = Field(
         None,
@@ -422,7 +422,7 @@ class SizedSpacecraft(BaseModel):
         + "life, and twice its disposal limit, if longer).",
     )
     budget: DeltaVBudget | None = Field(
-        ..., description="Its velocity budget, or `None` without propulsion."
+        ..., description="Its delta-v budget, or `None` without propulsion."
     )
     propellant_mass: float = Field(
         ..., ge=0, description="The propellant (kg) its budget needs."
@@ -531,11 +531,11 @@ def size_spacecraft(
     its payload over its fraction of the dry mass; the power, or the power
     of its payload over its fraction of the power; the design life; the
     drag area and coefficient, or the ballistic coefficient; and the specific
-    impulse. With a specific impulse, its velocity budget (see
+    impulse. With a specific impulse, its delta-v budget (see
     `compute_delta_v_budget`, holding its orbit against drag for its life,
     with the ballistic coefficient at its dry mass) needs propellant (see
     `compute_budget_propellant_mass`: the impulse of drag over the exhaust
-    velocity, and the other velocities by the rocket equation), which a
+    velocity, and the other delta-v by the rocket equation), which a
     given launch mass must hold (as it must hold the dry mass), and its
     launch mass is otherwise its dry mass and propellant. Without one, its
     orbit decays freely: its lifetime must exceed its life, and outlast it
@@ -544,8 +544,8 @@ def size_spacecraft(
 
     Satellites above low Earth orbit also need `station_keeping` (see
     `compute_station_keeping`), which for a constellation is that of the member
-    that needs the most, as it depends on the node and longitude (the other
-    velocities are those of the constellation's orbit); in
+    that needs the most, as it depends on the node and longitude (the rest
+    of the delta-v is that of the constellation's orbit); in
     geosynchronous orbit, a graveyard orbit for their disposal
     (`DisposalRule.graveyard_raise`); and mostly a transfer from their injection
     (`injection_apogee_altitude` and `injection_inclination`). A warning says that
@@ -621,7 +621,7 @@ def size_spacecraft(
             impulse.
         OrbitError: If sizing does not model its orbit: a perigee below
             100 km, or, with propulsion, a change of inclination from the
-            injection of an orbit of an eccentricity above 0.01, a velocity of
+            injection of an orbit of an eccentricity above 0.01, a delta-v of
             raising, station-keeping, disposal, or other maneuvers that no finite
             mass of propellant gives, arrays that collect no power at a beta
             angle of the life or whose drag needs more power of the
@@ -676,7 +676,7 @@ def size_spacecraft(
         warn(
             "the power of the electric thrusters is that to hold the orbit against "
             + "drag, and leaves out that of its station-keeping, which takes more "
-            + "velocity: add their power when they fire to the loads or the power"
+            + "delta-v: add their power when they fire to the loads or the power"
         )
     # (the spacecraft's own dry mass is exact)
     dry_mass, propellant = masses.dry, masses.propellant
@@ -1108,7 +1108,7 @@ def _size_mass(
 ) -> tuple[MassBudget, DeltaVBudget | None]:
     """
     Sizes the mass of a spacecraft, with the propellant of its propulsion, if
-    any, and the velocity budget. A sized dry mass adds the power
+    any, and the delta-v budget. A sized dry mass adds the power
     system, the thrusters, and tanks of a fraction of the propellant, and
     the growth allowance and margin multiply it all.
     For a budget, the propellant is linear in the dry mass (see
@@ -1161,7 +1161,7 @@ def _size_mass(
         maneuvers, drag_rate, growth = split_budget(budget, specific_impulse)
         if not math.isfinite(maneuvers):
             raise OrbitError(
-                f"the velocity budget ({budget.total:.4g} m/s) needs more "
+                f"the delta-v budget ({budget.total:.4g} m/s) needs more "
                 + "propellant than any finite mass, at a specific impulse of "
                 + f"{specific_impulse:.4g} s"
             )
@@ -1188,8 +1188,8 @@ def _replace_station_keeping(
     budget: DeltaVBudget, station_keeping: float, margin: float
 ) -> DeltaVBudget:
     """
-    Replaces the velocity of station-keeping of a budget, and so its margin (of a
-    fraction of the other velocities).
+    Replaces the delta-v of station-keeping of a budget, and so its margin (of a
+    fraction of the rest of the delta-v).
     """
     if station_keeping == budget.station_keeping:
         return budget

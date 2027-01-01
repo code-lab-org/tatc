@@ -1,7 +1,7 @@
 """
 Methods for the decay of orbits by atmospheric drag: the rates at which drag
 shrinks and circularizes an orbit, its decay over time and lifetime, and the
-velocity a satellite must add to hold its altitude against drag.
+delta-v a satellite must add to hold its altitude against drag.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -391,7 +391,7 @@ def compute_drag_delta_v(
     eccentricity: float = 0.0,
 ) -> float:
     """
-    Computes the velocity a satellite must add to hold a circular orbit at an
+    Computes the delta-v a satellite must add to hold a circular orbit at an
     altitude against drag for a duration: the integral of its drag
     acceleration, `rho * F * v ** 2 / (2 * B)`, over the duration, for its
     speed `v`, the density `rho` of the thermosphere (see
@@ -415,7 +415,7 @@ def compute_drag_delta_v(
         eccentricity (float): The eccentricity.
 
     Returns:
-        float: The velocity (meters per second).
+        float: The delta-v (meters per second).
 
     Raises:
         ValueError: If the altitude (of the perigee) is below 100 km, the ballistic

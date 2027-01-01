@@ -146,8 +146,8 @@ class TestLaunchTransfers(unittest.TestCase):
         moved = _plan(transfers=MissionTransfers(delta_v=10))
         self.assertEqual(moved.launches, deployment.launches)
 
-    def test_velocity(self):
-        """More velocity brings satellites to their planes sooner."""
+    def test_delta_v(self):
+        """More delta-v brings satellites to their planes sooner."""
         waiting = _plan()
         fast = _plan(transfers=dataclasses.replace(INJECTION, launch_delta_v=300))
         self.assertLess(fast.deployed, 0.7 * waiting.deployed)
@@ -368,7 +368,7 @@ class TestStageTransfers(unittest.TestCase):
         )
 
     def test_infeasible(self):
-        """A stage that needs more velocity is infeasible."""
+        """A stage that needs more delta-v is infeasible."""
         stage = Stage([1], 1.0, reconfigure=[0], transfer_years=None)
         with self.assertRaises(Infeasible):
             self._plan(MissionTransfers(delta_v=20), stage).planned()
@@ -399,7 +399,7 @@ class TestTransfersMeetFailures(unittest.TestCase):
 
     def test_unplanned_spares(self):
         """A restoration that is not needed waits in orbit, so that computing the
-        time of spares needs a velocity without any planned."""
+        time of spares needs a delta-v without any planned."""
         policy = RestorationPolicy(drift_years=None, procurement_years=0.4)
         schedule = DeploymentSchedule(years=10, design_life=1)
         for transfers in (None, INJECTION):
@@ -818,7 +818,7 @@ class TestObservingTransfers(unittest.TestCase):
 
 
 class TestTransferSizing(unittest.TestCase):
-    """Test cases for the velocity of transfers in the sizing of satellites."""
+    """Test cases for the delta-v of transfers in the sizing of satellites."""
 
     SIZING = SpacecraftSizing(
         dry_mass=70, drag_area=1.0, specific_impulse=220, disposal=None
@@ -839,7 +839,7 @@ class TestTransferSizing(unittest.TestCase):
         return mission.sizing["delta-v"]
 
     def test_budget(self):
-        """The velocity of the transfers adds to the budget."""
+        """The delta-v of the transfers adds to the budget."""
         base = self._delta_v(None)
         self.assertAlmostEqual(self._delta_v(INJECTION) - base, 152.2, delta=0.2)
         fast = dataclasses.replace(INJECTION, launch_delta_v=300, delta_v=10)

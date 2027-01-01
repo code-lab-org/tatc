@@ -102,7 +102,7 @@ SIZING_COLUMNS = (
 )
 """tuple[str, ...]: The columns of the evaluations of designs whose plans
 size their satellites (see `MissionPlan.sizing`): the largest dry mass,
-propellant mass, and launch mass (kg) and velocity budget (m/s) of their
+propellant mass, and launch mass (kg) and delta-v budget (m/s) of their
 satellites, the shortest lifetime (years) of their orbits without
 propulsion and smallest margin of their power, and the largest power
 (watts) of their electric thrusters and area (square meters) of their solar
@@ -229,8 +229,8 @@ class MissionPlan:
     the design that gives one) completes the resources of each satellite
     (see `tatc.sizing.size_spacecraft`, with the schedule's design life, if
     given): its dry mass and power from its payload's, and its propellant
-    and launch mass from the velocity budget of its orbit and life, so that
-    lower orbits, which need more velocity against drag, need heavier
+    and launch mass from the delta-v budget of its orbit and life, so that
+    lower orbits, which need more delta-v against drag, need heavier
     satellites; or, without propulsion, whether its orbit lasts its life and
     comes down within its disposal rule. A design whose satellites violate a
     constraint of their sizing (see `tatc.sizing.SizedSpacecraft`), are in
@@ -273,7 +273,7 @@ class MissionPlan:
     By default, satellites operate in their places from their launch. With
     `transfers` (see `MissionTransfers`), launches inject them in another orbit,
     from which they drift to their places, over times computed from their orbits
-    and the velocity they may use, which also sizes them; and they may observe on
+    and the delta-v they may use, which also sizes them; and they may observe on
     the way. The times of the reconfigurations of stages and of spares in orbit are
     computed in the same way, if not given::
 
@@ -447,7 +447,7 @@ class MissionPlan:
     ) -> _Sizing:
         """
         Gets the resources of the satellites of a design (sized, with a
-        sizing, and the velocity of their `transfers`, if any, with that of the
+        sizing, and the delta-v of their `transfers`, if any, with that of the
         most `moves` of a satellite later), raising `Infeasible` if they
         violate a constraint of their sizing, and a `ValueError` if a sizing
         is given for satellites given by their names (without orbits or

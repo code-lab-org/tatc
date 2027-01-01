@@ -463,7 +463,7 @@ class TestRespacingStudy(unittest.TestCase):
         self.assertGreater(found, 0)
 
     def test_sizing(self):
-        """Satellites are sized for the velocity of the moves computed."""
+        """Satellites are sized for the delta-v of the moves computed."""
         found = []
         for respacings, years in ((0, None), (3, None), (3, 0.1)):
             policy = RestorationPolicy(

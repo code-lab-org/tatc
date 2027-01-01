@@ -1,5 +1,5 @@
 """
-Station-keeping: the velocity to hold orbits against the pull of the Moon and
+Station-keeping: the delta-v to hold orbits against the pull of the Moon and
 the Sun and the shape of the Earth, which dominate above low Earth orbit.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
@@ -109,7 +109,7 @@ class StationKeeping(BaseModel):
         + "of an orbit that is not near-circular (such as a Molniya orbit, to keep "
         + "its apogee over its latitude). Away from the critical inclination, the "
         + "Earth's oblateness turns the perigee fast, and holding it may need more "
-        + "velocity than is practical.",
+        + "delta-v than is practical.",
     )
     longitude: bool = Field(
         True,
@@ -119,14 +119,14 @@ class StationKeeping(BaseModel):
     other: float = Field(
         0.0,
         ge=0,
-        description="The velocity (meters per second) each year of other "
+        description="The delta-v (meters per second) each year of other "
         + "station-keeping, such as against the pressure of sunlight.",
     )
 
 
 class StationKeepingBudget(TotaledBudget):
     """
-    The velocity (meters per second) of the station-keeping of a spacecraft
+    The delta-v (meters per second) of the station-keeping of a spacecraft
     over its life (see `compute_station_keeping`).
     """
 
@@ -140,7 +140,7 @@ class StationKeepingBudget(TotaledBudget):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def total(self) -> float:
-        """float: The total velocity (meters per second)."""
+        """float: The total delta-v (meters per second)."""
         return self.inclination + self.perigee + self.longitude + self.other
 
 
@@ -169,7 +169,7 @@ def compute_station_keeping(
     start: datetime | None = None,
 ) -> StationKeepingBudget:
     """
-    Computes the velocity to hold an orbit for a duration against the
+    Computes the delta-v to hold an orbit for a duration against the
     perturbations that move it steadily: the pull of the Moon and the Sun and
     the Earth's oblateness (J2), averaged over revolutions (and that of the Moon
     over its month), and for a geosynchronous orbit, the variation of the Earth's
@@ -207,7 +207,7 @@ def compute_station_keeping(
             orbit.
 
     Returns:
-        StationKeepingBudget: The velocity.
+        StationKeepingBudget: The delta-v.
 
     Raises:
         ValueError: If the duration is negative or not finite.
@@ -451,7 +451,7 @@ def _compute_holding_delta_v(
     hold_perigee: bool,
 ) -> tuple[float, float]:
     """
-    Computes the velocities to hold the inclination, and the eccentricity and
+    Computes the delta-v to hold the inclination, and the eccentricity and
     argument of perigee, of an orbit (in degrees) over a duration (see
     `compute_station_keeping`), cached for the many spacecraft that share orbits.
     The argument of perigee turns (from the epoch) unless it is held.

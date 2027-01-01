@@ -1,5 +1,5 @@
 """
-Unit tests for the velocity budgets of the tatc.sizing module.
+Unit tests for the delta-v budgets of the tatc.sizing module.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -38,18 +38,18 @@ EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 
 class TestPropellant(unittest.TestCase):
     """
-    Tests the propellant of velocities and the transfers between orbits.
+    Tests the propellant of a delta-v and the transfers between orbits.
     """
 
     def test_rocket_equation(self):
         """
-        Tests that the propellant doubles the mass at a velocity of the
+        Tests that the propellant doubles the mass at a delta-v of the
         specific impulse times standard gravity times ln(2).
         """
         delta_v = 220 * STANDARD_GRAVITY * math.log(2)
         self.assertAlmostEqual(compute_propellant_mass(150, delta_v, 220), 150)
         self.assertEqual(compute_propellant_mass(150, 0, 220), 0)
-        # no finite mass gives a velocity far beyond the exhaust velocity
+        # no finite mass gives a delta-v far beyond the exhaust velocity
         self.assertEqual(compute_propellant_mass(150, 2e6, 220), math.inf)
         self.assertEqual(compute_propellant_mass(0, 2e6, 220), 0)
         with self.assertRaises(ValueError):
@@ -60,8 +60,8 @@ class TestPropellant(unittest.TestCase):
     def test_drag_impulse(self):
         """
         Tests that the propellant of holding an orbit against drag is the
-        impulse of the drag (the dry mass times the drag's velocity) over the
-        exhaust velocity, which the rocket equation of the same velocity
+        impulse of the drag (the dry mass times the drag's delta-v) over the
+        exhaust velocity, which the rocket equation of the same delta-v
         overstates by (exp(x) - 1) / x.
         """
         exhaust = 4000 * STANDARD_GRAVITY
@@ -104,7 +104,7 @@ class TestPropellant(unittest.TestCase):
     def test_budget_margin(self):
         """
         Tests that the margin scales each part of a budget, and is a maneuver
-        at the start of a budget of no other velocity.
+        at the start of a budget of no other delta-v.
         """
         parts = {"raising": 80, "drag": 100, "disposal": 50, "other": 10}
         margined = DeltaVBudget(**parts, margin=0.1 * sum(parts.values()))
@@ -181,7 +181,7 @@ class TestPropellant(unittest.TestCase):
 
 class TestTransfer(unittest.TestCase):
     """
-    Unit tests for the velocity of transfers between circular orbits.
+    Unit tests for the delta-v of transfers between circular orbits.
     """
 
     def test_transfer(self):
@@ -207,13 +207,13 @@ class TestTransfer(unittest.TestCase):
 
 class TestDisposal(unittest.TestCase):
     """
-    Tests the velocity to dispose of spacecraft.
+    Tests the delta-v to dispose of spacecraft.
     """
 
     def test_natural_disposal(self):
         """
         Tests that orbits that drag brings down within the limit need no
-        velocity, and that a stricter limit needs some.
+        delta-v, and that a stricter limit needs some.
         """
         self.assertEqual(compute_disposal_delta_v(500e3, 98, 100), 0)
         self.assertGreater(
@@ -248,7 +248,7 @@ class TestDisposal(unittest.TestCase):
     def test_above_low_earth_orbit(self):
         """
         Tests that the budget of a geosynchronous orbit warns that it leaves
-        out station-keeping and disposal, unless their velocity is given or it
+        out station-keeping and disposal, unless their delta-v is given or it
         has no disposal.
         """
         orbit = GeosynchronousOrbit(longitude=-75, epoch=EPOCH)
@@ -264,7 +264,7 @@ class TestDisposal(unittest.TestCase):
 
     def test_lowered_perigee(self):
         """
-        Tests that the perigee lowered by the velocity brings the orbit down
+        Tests that the perigee lowered by the delta-v brings the orbit down
         within the limit, and that a perigee 2 km higher does not.
         """
         rule = DisposalRule(limit=10)
@@ -346,7 +346,7 @@ class TestDisposal(unittest.TestCase):
 
 class TestDeltaVBudget(unittest.TestCase):
     """
-    Tests the velocity budgets of orbits.
+    Tests the delta-v budgets of orbits.
     """
 
     def test_parts(self):

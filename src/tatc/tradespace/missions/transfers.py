@@ -3,7 +3,7 @@ Transfers of the satellites of missions between orbits (`MissionTransfers`):
 from the injection orbits of their launches to their places in the
 constellation, by drifting to the planes that launches share; into the planes of
 later stages; and of spares in orbit to the places of failed satellites. Their
-times and velocities follow from the orbits of the satellites (see
+times and delta-v follow from the orbits of the satellites (see
 `tatc.sizing.plan_transfer`), rather than being given.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
@@ -67,8 +67,8 @@ class MissionTransfers:
     that one plane is reached at once and the others in turn, over months (see
     `tatc.sizing.plan_launch_transfers`). Planes of different inclinations do not
     share a launch then. By default, satellites wait in the injection
-    orbit, which takes the least velocity; with a `launch_delta_v`, each drifts at
-    the altitude from which it arrives the soonest within that velocity.
+    orbit, which takes the least delta-v; with a `launch_delta_v`, each drifts at
+    the altitude from which it arrives the soonest within that delta-v.
 
     A satellite operates from its arrival. Its life, its design life, and the
     cost of its operations are from its launch, and a planned replacement takes
@@ -81,7 +81,7 @@ class MissionTransfers:
     With a `delta_v`, the time to reconfigure a constellation (see
     `Stage.transfer_years`) and for a spare in orbit to take the place of a
     failed satellite (see `RestorationPolicy.drift_years`) are computed where they
-    are `None`: the soonest that each satellite arrives within that velocity. A
+    are `None`: the soonest that each satellite arrives within that delta-v. A
     spare is taken to start from the other side of its plane, the farthest it may
     be, as the position of spares is not modeled. A satellite in orbit may be a
     spare without being planned as one, such as a restoration that arrives after a
@@ -103,10 +103,10 @@ class MissionTransfers:
         injection_altitude (float | None): The mean altitude (meters) of the
             orbit in which launches inject satellites, or `None` to launch them
             directly to their places.
-        launch_delta_v (float | None): The most velocity (meters per second) of
+        launch_delta_v (float | None): The most delta-v (meters per second) of
             the transfer of a satellite from its injection to its place, or
             `None` to wait in the injection orbit for the least.
-        delta_v (float | None): The most velocity (meters per second) of each
+        delta_v (float | None): The most delta-v (meters per second) of each
             later transfer of a satellite (into the planes of a stage, of a spare,
             or along its plane), or `None` if the plan has no transfers to compute. A satellite
             is sized for as many of them as it may make.
@@ -154,7 +154,7 @@ class MissionTransfers:
         self, sizing: SpacecraftSizing, satellite: Satellite, moves: int = 0
     ) -> SpacecraftSizing:
         """
-        Gets the assumptions by which to size a satellite with the velocity of its
+        Gets the assumptions by which to size a satellite with the delta-v of its
         transfers: from the injection altitude (in place of the injection of the
         sizing, as the orbit is circular and of the inclination of the satellite),
         with all of the `launch_delta_v`, if given, and of the `delta_v`, for each
@@ -234,7 +234,7 @@ def check_transfers(
         int: the most times
 
     Raises:
-        ValueError: If a time is to be computed without a velocity, or satellites
+        ValueError: If a time is to be computed without a delta-v, or satellites
             observe on the way in a mission without windows.
     """
     # (a restoration that is not needed when it arrives is a spare in orbit, whether

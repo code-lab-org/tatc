@@ -1,5 +1,5 @@
 """
-Velocity budgets of the orbits of spacecraft and the propellant they need.
+Delta-v budgets of the orbits of spacecraft and the propellant they need.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -89,7 +89,7 @@ class DisposalRule(BaseModel):
 
 class DeltaVBudget(TotaledBudget):
     """
-    The velocity budget (meters per second) of a spacecraft's orbit over its
+    The delta-v budget (meters per second) of a spacecraft's orbit over its
     life (see `compute_delta_v_budget`).
     """
 
@@ -114,7 +114,7 @@ class DeltaVBudget(TotaledBudget):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def total(self) -> float:
-        """float: The total velocity (meters per second)."""
+        """float: The total delta-v (meters per second)."""
         return (
             self.raising
             + self.drag
@@ -129,25 +129,25 @@ def compute_propellant_mass(
     dry_mass: float, delta_v: float, specific_impulse: float
 ) -> float:
     """
-    Computes the mass of propellant that gives a spacecraft a velocity, by
+    Computes the mass of propellant that gives a spacecraft a delta-v, by
     the rocket equation: `dry_mass * (exp(delta_v / (specific_impulse * g0))
     - 1)`, for standard gravity `g0`.
 
     Args:
         dry_mass (float): The dry mass (kg).
-        delta_v (float): The velocity (meters per second).
+        delta_v (float): The delta-v (meters per second).
         specific_impulse (float): The specific impulse (seconds).
 
     Returns:
-        float: The mass of propellant (kg), infinite for a velocity so large
+        float: The mass of propellant (kg), infinite for a delta-v so large
             (relative to the exhaust velocity) that no finite mass gives it.
 
     Raises:
-        ValueError: If a mass or velocity is negative or the specific
+        ValueError: If a mass or delta-v is negative or the specific
             impulse is not positive.
     """
     if dry_mass < 0 or delta_v < 0:
-        raise ValueError("the dry mass and velocity must not be negative")
+        raise ValueError("the dry mass and delta-v must not be negative")
     if specific_impulse <= 0:
         raise ValueError("the specific impulse must be positive")
     ratio = delta_v / (specific_impulse * STANDARD_GRAVITY)
@@ -160,29 +160,29 @@ def compute_budget_propellant_mass(
     dry_mass: float, budget: DeltaVBudget, specific_impulse: float
 ) -> float:
     """
-    Computes the mass of propellant of a velocity budget whose velocity of
+    Computes the mass of propellant of a delta-v budget whose delta-v of
     holding the orbit against drag is that of the ballistic coefficient at
     the dry mass (as `compute_delta_v_budget` gives it to `size_spacecraft`).
     Holding an orbit against drag takes an impulse, the drag force over the
-    life (the dry mass times the drag's velocity), whose propellant is the
+    life (the dry mass times the drag's delta-v), whose propellant is the
     impulse over the exhaust velocity whatever the spacecraft's mass (eq. 9
     of Crisp et al., 2021, https://doi.org/10.1016/j.actaastro.2021.07.004).
-    The other velocities take propellant by the rocket equation (see
+    The other delta-v takes propellant by the rocket equation (see
     `compute_propellant_mass`) in the order of a life: disposal at its end,
     from the dry mass, and raising, station-keeping, and other maneuvers at its
     start, with the propellant of drag and disposal aboard (conservatively, for maneuvers
     during the life). The margin scales each part (and is a maneuver at the
-    start of a budget of no other velocity). The rocket equation of the
-    budget's total velocity would overstate the propellant of drag by
+    start of a budget of no other delta-v). The rocket equation of the
+    budget's total delta-v would overstate the propellant of drag by
     `(exp(x) - 1) / x` for propellant `x` times the dry mass.
 
     Args:
         dry_mass (float): The dry mass (kg).
-        budget (DeltaVBudget): The velocity budget.
+        budget (DeltaVBudget): The delta-v budget.
         specific_impulse (float): The specific impulse (seconds).
 
     Returns:
-        float: The mass of propellant (kg), infinite for a velocity of
+        float: The mass of propellant (kg), infinite for a delta-v of
             raising, station-keeping, disposal, or other maneuvers so large
             (relative to the exhaust velocity) that no finite mass gives it.
 
@@ -237,13 +237,13 @@ def compute_transfer_delta_v(
     altitude: float, other_altitude: float, inclination_change: float = 0.0
 ) -> float:
     """
-    Computes the velocity of a transfer between circular orbits, such as of
+    Computes the delta-v of a transfer between circular orbits, such as of
     a satellite reconfigured from one shell of a constellation to another
     (see `tatc.tradespace.Stage`): a Hohmann transfer between their
     altitudes, and a change of inclination at the higher one (where it costs
     least, `2 v sin(di / 2)` at its circular velocity `v`). A change of the
     right ascension of the ascending node is left to the differential
-    precession of the orbits (by drift), which takes time but no velocity.
+    precession of the orbits (by drift), which takes time but no delta-v.
     Add it to a budget's other maneuvers (see `SpacecraftSizing.other_delta_v`)
     to size the propellant of a satellite that may be reconfigured.
 
@@ -254,7 +254,7 @@ def compute_transfer_delta_v(
         inclination_change (float): The change of inclination (degrees).
 
     Returns:
-        float: The velocity (meters per second).
+        float: The delta-v (meters per second).
 
     Raises:
         ValueError: If an altitude is negative.
@@ -284,7 +284,7 @@ def compute_injection_delta_v(
     inclination: float | None = None,
 ) -> float:
     """
-    Computes the velocity to raise a satellite to its orbit from the one in which
+    Computes the delta-v to raise a satellite to its orbit from the one in which
     a launch injects it, such as a geostationary transfer orbit: the least of two
     burns at the apsides, first at the perigee of its injection and then at the
     apogee of its orbit, or first at the apogee of its injection and then at the
@@ -294,7 +294,7 @@ def compute_injection_delta_v(
     injection of an orbit that is not near-circular are taken to be along its own.
 
     The burns are at once, as of chemical thrusters: electric thrusters, which
-    raise an orbit over months, need more velocity.
+    raise an orbit over months, need more delta-v.
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -306,7 +306,7 @@ def compute_injection_delta_v(
             `None` for its own.
 
     Returns:
-        float: The velocity (meters per second).
+        float: The delta-v (meters per second).
 
     Raises:
         OrbitError: If the inclination changes for an orbit that is not
@@ -332,7 +332,7 @@ def compute_injection_delta_v(
     if change > 0 and eccentricity > 0:
         raise OrbitError(
             "the change of inclination from the injection is modeled for "
-            + "near-circular orbits: give the velocity as that of other maneuvers"
+            + "near-circular orbits: give the delta-v as that of other maneuvers"
         )
     injected = (EARTH_MEAN_RADIUS + altitude, EARTH_MEAN_RADIUS + apogee_altitude)
     final = (semimajor_axis * (1 - eccentricity), semimajor_axis * (1 + eccentricity))
@@ -395,7 +395,7 @@ def compute_disposal_delta_v(
     start: datetime | None = None,
 ) -> float:
     """
-    Computes the velocity to dispose of a spacecraft in a circular orbit by a
+    Computes the delta-v to dispose of a spacecraft in a circular orbit by a
     rule (see `DisposalRule`): to lower its perigee to the rule's perigee
     altitude, if given; or else none if drag brings it down within the
     rule's time limit, and otherwise to lower its perigee to the highest
@@ -413,7 +413,7 @@ def compute_disposal_delta_v(
             for a solar cycle or a history.
 
     Returns:
-        float: The velocity (meters per second).
+        float: The delta-v (meters per second).
     """
     rule = DisposalRule() if rule is None else rule
     start = None if start is None else as_aware(start, "start")
@@ -434,7 +434,7 @@ def _get_disposal_delta_v(
     start: datetime | None,
 ) -> float:
     """
-    Gets the velocity to dispose of a spacecraft (see
+    Gets the delta-v to dispose of a spacecraft (see
     `compute_disposal_delta_v`) whose perigee is in the rule's region.
     """
     # pylint: disable=too-many-positional-arguments
@@ -462,7 +462,7 @@ def _compute_disposal_delta_v(
     start: datetime | None,
 ) -> float:
     """
-    Computes the velocity to dispose of a spacecraft (see
+    Computes the delta-v to dispose of a spacecraft (see
     `compute_disposal_delta_v`), whose searches of perigees are cached for
     the many spacecraft that share orbits and properties. The perigee of an
     eccentric orbit, of a semimajor axis at an altitude, is lowered at its apogee.
@@ -544,7 +544,7 @@ def compute_delta_v_budget(
     margin: float = 0.0,
 ) -> DeltaVBudget:
     """
-    Computes the velocity budget of a spacecraft over its life: to raise its
+    Computes the delta-v budget of a spacecraft over its life: to raise its
     orbit from that in which a launch injects it (a Hohmann transfer from a
     circular orbit to another, see `compute_injection_delta_v`), to hold its orbit
     against drag (see `tatc.utils.compute_drag_delta_v`) and, with
@@ -566,7 +566,7 @@ def compute_delta_v_budget(
     Satellites that rise above low Earth orbit need station-keeping, and those that
     stay above it a disposal that reentry does not give. A warning says which of these
     the budget leaves out, unless it has `other` maneuvers, for which to give their
-    velocity, or no rule of disposal (`None`).
+    delta-v, or no rule of disposal (`None`).
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -586,8 +586,8 @@ def compute_delta_v_budget(
             injection, or `None` for its own.
         station_keeping (StationKeeping | None): Which elements of its orbit to
             hold, or `None` for none (but its altitude against drag).
-        other (float): The velocity (meters per second) of other maneuvers.
-        margin (float): The margin, as a fraction of the other velocities.
+        other (float): The delta-v (meters per second) of other maneuvers.
+        margin (float): The margin, as a fraction of the rest of the delta-v.
 
     Returns:
         DeltaVBudget: The budget.
@@ -595,7 +595,7 @@ def compute_delta_v_budget(
     Raises:
         OrbitError: If the inclination changes from the injection of an orbit
             that is not near-circular (a `ValueError`).
-        ValueError: If the design life, a velocity, or the injection altitude
+        ValueError: If the design life, a delta-v, or the injection altitude
             is negative, an apogee or inclination of the injection is without its
             altitude, or the altitude (of the perigee) is below 100 km.
 
@@ -619,7 +619,7 @@ def compute_delta_v_budget(
     """
     if design_life < 0 or other < 0 or margin < 0:
         raise ValueError(
-            "the design life, other velocity, and margin must not be negative"
+            "the design life, other delta-v, and margin must not be negative"
         )
     if injection_altitude is not None and injection_altitude < 0:
         raise ValueError("the injection altitude must not be negative")
@@ -724,11 +724,11 @@ def _warn_left_out(orbit: AllOrbits, is_held: bool, is_disposed: bool) -> None:
     if not parts:
         return
     remedies.append(
-        ("their velocity" if len(parts) > 1 else "its velocity")
+        ("their delta-v" if len(parts) > 1 else "its delta-v")
         + " as that of other maneuvers (other_delta_v of SpacecraftSizing)"
     )
     warn(
-        f"the velocity budget of an orbit at {get_mean_altitude(orbit) / 1e3:.0f} km "
+        f"the delta-v budget of an orbit at {get_mean_altitude(orbit) / 1e3:.0f} km "
         + f"leaves out {' and '.join(parts)}, which satellites above low Earth orbit "
         + f"need: give {', '.join(remedies)}, or no disposal rule (None) to leave "
         + ("them" if len(parts) > 1 else "it")
