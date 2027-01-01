@@ -419,8 +419,9 @@ class Deployment:
         `FailureModel`), and that of each batch of satellites by its order among
         those of its type, and whether a failure can be repaired and the times of its
         servicing, by its order among those of its satellite. Spares
-        in orbit do not age or fail until they take a failed satellite's
-        place, which they then hold (and which planned replacements replace).
+        in orbit do not age or fail (unless `FailureModel.spare_aging`) until
+        they take a failed satellite's place, which they then hold (and which
+        planned replacements replace).
 
         A planned replacement (at the end of a design life) whose launch
         fails is not flown again: the satellite it would replace operates

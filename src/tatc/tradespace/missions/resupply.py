@@ -400,11 +400,11 @@ class Stocks:
         self.building: list[list[float]] = [[] for _ in range(count)]
         self.ready: set[int] = set()  # (planes that have not decided since any were)
         self.seeking = [0] * count
-        # the orders of planes on hand in each parking orbit, those that wait for
+        # the spares on hand in each parking orbit, the orders of planes that wait for
         # them (by plane), and the orders of the parking orbit from the ground; and
         # since when it has those on hand (`None` before its type is launched)
         self.parking = deployment.parking
-        self.units = [0] * len(self.parking)
+        self.parked = [0] * len(self.parking)
         self.since: list[float | None] = [None] * len(self.parking)
         self.owed: list[deque[int]] = [deque() for _ in self.parking]
         self.coming = [0] * len(self.parking)
@@ -680,11 +680,19 @@ class Stocks:
         kind = self.simulation.deployment.planes[plane].kind
         return [k for k, item in enumerate(self.parking) if item.kind == kind]
 
+    def _can_fill(self, time: float, parking: int) -> bool:
+        """Whether a parking orbit has the spares of an order of a plane. If not, those
+        that failed are known, as it needs them."""
+        if self.parked[parking] >= self.parking[parking].policy.order:
+            return True
+        self.simulation.find_parked(time, parking)
+        return False
+
     def _reserve(self, time: float, plane: int) -> None:
         """An order of a plane reserves spares of the parking orbit with any that
         first drifts to it, or waits for those of the first."""
         orbits = sorted(self._of(plane), key=lambda k: self._wait(time, plane, k))
-        parking = next((k for k in orbits if self.units[k] > 0), None)
+        parking = next((k for k in orbits if self._can_fill(time, k)), None)
         if parking is None:
             parking = orbits[0]
             self.owed[parking].append(plane)
@@ -702,7 +710,7 @@ class Stocks:
         """A parking orbit in line with a plane sends the spares that it has."""
         if plane in self.simulation.retired:
             return
-        while self.seeking[plane] > 0 and self.units[parking] > 0:
+        while self.seeking[plane] > 0 and self._can_fill(time, parking):
             self.seeking[plane] -= 1
             self._send(time, parking, plane, 0.0)
         if self.seeking[plane] > 0:
@@ -711,24 +719,25 @@ class Stocks:
 
     def _send(self, time: float, parking: int, plane: int, wait: float) -> None:
         """A parking orbit sends an order to a plane, after its drift to it."""
-        self._keep(time, parking, -1)
         arrival = time + wait + self.parking[parking].flights[plane]
         count = self.policies[plane].order
+        self.keep(time, parking, -count)
         self.history.resupplies.append(Resupply(time, arrival, parking, plane, count))
-        self.history.transits.append((time, min(arrival, self.end), count))
-        self.simulation.push_stocks(arrival, "arrive", plane, [None] * count)
+        self.simulation.send_parked(time, arrival, parking, plane, count)
 
     def order_parking(self, time: float, parking: int) -> None:
         """A parking orbit orders spares from the ground while its inventory position
-        is at its reorder point, unless they would be launched after the end."""
+        (of the orders of planes that its spares fill, with those not yet known to have
+        failed) is at its reorder point, unless they would be launched after the end."""
         item = self.parking[parking]
         policy = item.policy
         while (
-            self.units[parking]
-            - len(self.owed[parking])
-            + policy.parking_order * self.coming[parking]
-            <= policy.parking_reorder
-        ):
+            self.parked[parking] + self.simulation.unknown_parked(parking)
+        ) // policy.order - len(
+            self.owed[parking]
+        ) + policy.parking_order * self.coming[
+            parking
+        ] <= policy.parking_reorder:
             arrival = self.simulation.order_spares(
                 time, item.plane, policy.launch_size, parking
             )
@@ -746,9 +755,10 @@ class Stocks:
             self._later(time, "replace_parking", parking, orders)
             return
         self.coming[parking] -= orders
-        self._keep(time, parking, orders * policy.parking_order)
+        self.keep(time, parking, count)
+        self.simulation.store_parked(time, parking, count)
         owed = self.owed[parking]
-        while owed and self.units[parking] > 0:
+        while owed and self.parked[parking] >= policy.order:
             plane = owed.popleft()
             if plane not in self.simulation.retired:
                 self._send(time, parking, plane, self._wait(time, plane, parking))
@@ -758,15 +768,14 @@ class Stocks:
         self.coming[parking] -= orders
         self.order_parking(time, parking)
 
-    def _keep(self, time: float, parking: int, change: int) -> None:
-        """Changes the orders of planes on hand in a parking orbit."""
-        size = self.parking[parking].policy.order
-        since, held = self.since[parking], self.units[parking]
+    def keep(self, time: float, parking: int, change: int) -> None:
+        """Changes the spares on hand in a parking orbit."""
+        since, held = self.since[parking], self.parked[parking]
         if since is not None and time > since:
-            self.history.stocks.append((since, time, parking, held * size))
+            self.history.stocks.append((since, time, parking, held))
             if held > 0:
-                self.history.parked.append((since, time, held * size))
-        self.units[parking] += change
+                self.history.parked.append((since, time, held))
+        self.parked[parking] += change
         self.since[parking] = time
 
     def finish(self) -> None:
@@ -774,4 +783,4 @@ class Stocks:
         for plane in range(len(self.ground)):
             self._stock(self.end, plane, 0)
         for parking in range(len(self.parking)):
-            self._keep(self.end, parking, 0)
+            self.keep(self.end, parking, 0)
