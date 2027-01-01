@@ -129,7 +129,9 @@ class Stage:
     the planes reconfigured move to the positions of the stage's planes, in
     order (by plane and position), arriving `transfer_years` later with
     the lives they have left (see `MissionHistory.moves`); only the
-    positions they do not fill are produced and launched. The planes
+    positions they do not fill are produced and launched. They also keep their
+    instruments, so that the satellites of all of these planes must have
+    instruments of the same names. The planes
     reconfigured are then retired: their other satellites and their spares
     in orbit stop operating, their failures are no longer restored, and
     their planned replacements replace the satellites moved from them, in
@@ -168,8 +170,8 @@ class Stage:
             production of the stage's satellites (such as to procure
             long-lead items), and of a reconfiguration.
         reconfigure (Sequence[int] | int): The planes whose satellites move
-            into the stage's planes when it is deployed (of the same type),
-            which are then retired, or none.
+            into the stage's planes when it is deployed (of the same type, and
+            with the same instruments), which are then retired, or none.
         transfer_years (float | None): The time the satellites of a
             reconfiguration take to move, or `None` to compute it for each (see
             `MissionTransfers`).
@@ -346,18 +348,38 @@ class Deployment:
     def check_instruments(self) -> None:
         """
         Checks that satellites have the critical instruments of the policy (see
-        `RestorationPolicy.critical_instruments`), if they are given.
+        `RestorationPolicy.critical_instruments`), and that those that a stage moves
+        have the instruments of their new positions (see `Stage.reconfigure`), if the
+        satellites are given.
 
         Raises:
-            ValueError: If none has one of them.
+            ValueError: If none has one of them, or a stage moves satellites to
+                positions of others with different instruments.
         """
         critical = set(self.policy.critical_instruments)
-        names = self.instrument_names() if critical else None
-        if names is not None:
-            unknown = critical - {name for items in names.values() for name in items}
-            if unknown:
+        moving = [stage for stage in self.stages if stage.reconfigure]
+        names = self.instrument_names() if critical or moving else None
+        if names is None:
+            return
+        unknown = critical - {name for items in names.values() for name in items}
+        if unknown:
+            raise ValueError(
+                f"no satellites have critical instruments named {sorted(unknown)}"
+            )
+        for stage in moving:
+            # (of any position, as which satellites move to which depends on those
+            # launched by then)
+            planes = {*stage.planes, *stage.reconfigure}
+            carried = {
+                frozenset(items)
+                for (plane, _), items in names.items()
+                if plane in planes
+            }
+            if len(carried) > 1:
                 raise ValueError(
-                    f"no satellites have critical instruments named {sorted(unknown)}"
+                    "a stage reconfigures planes of satellites with the instruments of "
+                    + "those of its own planes, which they keep, not "
+                    + " and ".join(str(items) for items in sorted(map(sorted, carried)))
                 )
 
     def simulate(

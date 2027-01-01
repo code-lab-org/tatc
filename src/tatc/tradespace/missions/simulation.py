@@ -1611,7 +1611,6 @@ class _Simulation:
         for origin, place in pairs:
             self.moving_years[origin] = transfer
             self.history.moved_to[origin] = place
-            self.history.moved_at[origin] = time
             self.origins[place] = origin
             slot = self.slots[origin]
             slot.pending = False

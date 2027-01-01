@@ -40,6 +40,7 @@ Added:
  - Validation notebook `ValidateDeploymentCOSMIC`: transfers compared with a published design and with the recorded deployment of COSMIC-1, and the coverage of a mission with transfers with that of the recorded orbits.
 
 Changed:
+ - A stage no longer moves satellites to the positions of others with instruments of different names (`Stage.reconfigure`), and raises an error when the mission is planned, as for satellites of different types. The satellites moved were evaluated with the instruments of their new positions, which they do not carry.
  - The orbits of the catalog's GCOM-W, Metop-SG, SMAP, and SWOT systems (`gcom_w`, `metop_sg`, `smap`, and `swot`) are tested on more element sets held out from their fits, through December 2026. All four are now validated, where they were partial for too few sets.
  - The orbits of 19 other systems of the catalog are tested on element sets of December 2026, held out at least 30 days from their fits. The GPS, GLONASS, Galileo, BeiDou, COSMIC-2, DMSP, EOS, GOES, Himawari, Intelsat 40e, OCO-2, PACE, and Sentinel-1, -2, -3, -5P, and -6 systems are now validated. MTG and TDRS are partial, as some of their satellites are beyond the limits of the standard.
 

@@ -348,27 +348,31 @@ class TestCriticalInstruments(unittest.TestCase):
         self.assertEqual(len(history.operating[1, 0]), 2)
 
     def test_moved_to_other_instruments(self):
-        """A satellite counts as that of its position once a stage moves it, for the
-        availability of each instrument."""
-        satellites = _satellites(2)
-        satellites[1] = satellites[1].model_copy(
-            update={"instruments": [Instrument(name="B")]}
-        )
+        """A stage does not move satellites to positions of others with different
+        instruments, as they keep their own."""
         stage = Stage([1], 3.0, reconfigure=[0], transfer_years=0.1)
-        for carried, lives, expected in (
-            (satellites, {"A": 1}, {"A": 1 / 3, "B": 0.99}),
-            (satellites, {"B": 5}, {"A": 1, "B": 0.49}),
-            (_satellites(2), {"A": 1}, {"A": 0.1, "B": 0.99}),
-        ):
-            with self.subTest(lives=lives):
-                deployment = _plan(2, stages=[stage], capability=_capability(carried))
-                history = _simulate(
-                    deployment, {(name, 0, 0, 0): at for name, at in lives.items()}
+
+        def plan(*carried, stages=(stage,)):
+            satellites = [
+                satellite.model_copy(
+                    update={"instruments": [Instrument(name=name) for name in names]}
                 )
-                self.assertEqual(history.moved_at, {(0, 0): 3.0})
-                metrics = history.metrics()
-                for name, value in expected.items():
-                    self.assertAlmostEqual(metrics[f"availability {name}"], value)
+                for satellite, names in zip(_satellites(len(carried)), carried)
+            ]
+            capability = _capability(satellites)
+            return _plan(len(carried), stages=stages, capability=capability)
+
+        for carried in (("AB", "B"), ("B", "AB"), ("A", "B")):
+            with self.subTest(carried=carried):
+                with self.assertRaisesRegex(ValueError, "instruments"):
+                    plan(*carried)
+                plan(*carried, stages=[Stage([1], 3.0)])  # (that moves none)
+        plan("AB", "AB", "C")  # (nor those of other planes)
+        # ... and the instruments of those moved fail as before, in any order
+        history = _simulate(plan("AB", "BA"), {("A", 0, 0, 0): 1})
+        metrics = history.metrics()
+        self.assertAlmostEqual(metrics["availability A"], 0.1)
+        self.assertAlmostEqual(metrics["availability B"], 0.99)
 
     def test_stage_on_failure(self):
         """A stage that waits for failures is deployed after one of a critical

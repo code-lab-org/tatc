@@ -307,9 +307,6 @@ class MissionHistory:
     """dict: The position (by plane and position) to which a reconfiguration
     moved the satellites of each position, whether one operated there then or
     not."""
-    moved_at: dict[tuple[int, int], float] = field(default_factory=dict)
-    """dict: When a reconfiguration moved the satellites of each position in
-    `moved_to` (years from the start of development)."""
     redirected: dict[tuple[int, int], float] = field(default_factory=dict)
     """dict: When the first satellite of each position (by plane and position)
     reaches it, of those launched there rather than to the position for which they
@@ -598,15 +595,6 @@ class MissionHistory:
         """The names of the instruments that may fail, in order."""
         return sorted({name for names in self.instruments.values() for name in names})
 
-    def _left_at(self, place: tuple[int, int]) -> float:
-        """When the satellites of a position were moved to another (or once the last
-        one left, which may operate on its way there until later), or infinity."""
-        if place not in self.moved_at:
-            return math.inf
-        return max(
-            [self.moved_at[place], *(b for _, b in self.operating.get(place, ()))]
-        )
-
     def metrics(self) -> dict[str, float]:
         """
         Gets measures of the mission as metrics of an evaluation: the
@@ -632,8 +620,7 @@ class MissionHistory:
         and, if instruments may fail (see `FailureModel.instruments`), those that did
         while their satellites operated (`instrument failures`) and the availability of
         each, by its name (such as `availability Imager`), of the satellites that carry
-        it. A satellite that a reconfiguration moved counts as that of its new position,
-        with the instruments of that position, as it does in the phases (see `phases`).
+        it.
 
         Returns:
             dict[str, float]: the metrics
@@ -652,22 +639,16 @@ class MissionHistory:
                 start -= launch.late
                 if place[1] < built[launch.plane]:
                     end = self.end
-                    # (those at which it operates in turn, and until when)
-                    turns: list[tuple[tuple[int, int], float]] = []
                     position: tuple[int, int] | None = place
                     while position is not None:  # (and those it is moved to)
                         # (or once another launched later operates in its place)
                         for span in self.operating.get(position, ())[:1]:
                             start = min(start, span[0])
                         end = min(end, self.retired.get(position, end))
-                        turns.append((position, self._left_at(position)))
                         position = self.moved_to.get(position)
                     possible += max(end - start, 0.0)
-                    for position, left in turns if carried else ():
-                        stop = max(min(left, end), start)
-                        for name in self.instruments.get(position, ()):
-                            carried[name] += stop - start
-                        start = stop
+                    for name in self.instruments.get(place, ()):
+                        carried[name] += max(end - start, 0.0)
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {
             "failures": float(len(self.failures)),
@@ -697,7 +678,6 @@ class MissionHistory:
                 item.end - item.time
                 for item in self.impairments
                 if item.instrument == name
-                and name in self.instruments.get((item.plane, item.position), ())
             )
             metrics[f"availability {name}"] = worked / years if years > 0 else math.nan
         if self.deployment.parking:
