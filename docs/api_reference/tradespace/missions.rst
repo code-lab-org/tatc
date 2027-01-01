@@ -284,6 +284,25 @@ Spares
 
 .. autofunction:: tatc.tradespace.spares_space
 
+Spares of Several Constellations
+================================
+
+.. automodule:: tatc.tradespace.missions.joint
+   :no-members:
+
+.. autoclass:: tatc.tradespace.JointSupplyChain
+   :members: get_chain
+
+.. autoclass:: tatc.tradespace.JointSparesPolicy
+   :members: get_policies
+
+.. autofunction:: tatc.tradespace.evaluate_joint_spares
+
+.. autofunction:: tatc.tradespace.simulate_joint_spares
+
+.. autoclass:: tatc.tradespace.JointSparesMetrics
+   :members: constellations, launches, launch_fill, cost, metrics
+
 Missions
 ========
 

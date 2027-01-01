@@ -571,6 +571,26 @@ def _get_repairs(servicing: ServicingPolicy | None) -> tuple[float, float]:
     return repaired, lead
 
 
+def _get_plane_stocks(
+    chain: SupplyChain,
+    policy: SparesPolicy,
+    repaired: float,
+    times: np.ndarray,
+    weights: np.ndarray,
+) -> tuple[float, float, float]:
+    """
+    Gets the fill rate, the mean stock, and the mean failures that wait, of each plane
+    of a constellation whose spares do not fail, over the lead times of its orders (the
+    nodes and weights of a quadrature).
+    """
+    rate = chain.plane_failures
+    if repaired > 0:
+        return _get_repaired_echelon(policy, rate, times, weights, repaired)
+    fill, stock = _get_echelon(policy.order, policy.reorder, rate, times, weights)
+    shortage, _ = _get_backorders(policy.order, policy.reorder, rate, times, weights)
+    return fill, stock, shortage
+
+
 def _get_mean_stocks(
     chain: SupplyChain,
     policy: SparesPolicy,
@@ -593,18 +613,9 @@ def _get_mean_stocks(
         _, outage = _get_backorders(*levels)
         times, weights = _get_parking_times(transfers, policy.parking_orbits, fill)
     lead = float(weights @ times)
-    rate = chain.plane_failures
-    if repaired > 0:
-        plane_fill, plane_stock, shortage = _get_repaired_echelon(
-            policy, rate, times, weights, repaired
-        )
-    else:
-        plane_fill, plane_stock = _get_echelon(
-            policy.order, policy.reorder, rate, times, weights
-        )
-        shortage, _ = _get_backorders(
-            policy.order, policy.reorder, rate, times, weights
-        )
+    plane_fill, plane_stock, shortage = _get_plane_stocks(
+        chain, policy, repaired, times, weights
+    )
     return _MeanStocks(
         plane_fill=plane_fill,
         plane_stock=plane_stock,
@@ -615,6 +626,54 @@ def _get_mean_stocks(
         parking_fill=fill,
         parking_stock=parking_stock,
         outage=outage,
+    )
+
+
+def _get_metrics(  # pylint: disable=too-many-arguments
+    chain: SupplyChain,
+    costs: SparesCost,
+    stocks: _MeanStocks,
+    get_launch_cost: Callable[[float], float],
+    *,
+    transfers: ParkingTransfers | None = None,
+    parking_orbits: int = 0,
+    repaired: float = 0.0,
+    repair_years: float = 0.0,
+) -> SparesMetrics:
+    """
+    Gets the metrics of a constellation from its mean stocks, and the cost of the
+    launches of each year from the satellites that are launched.
+    """
+    propellant = 0.0 if transfers is None else transfers.propellant
+    repairs = chain.failures * repaired
+    drifting = stocks.drifting * chain.planes
+    parked = stocks.parking_stock * parking_orbits
+    held = stocks.plane_stock * chain.planes + parked
+    spare_failures = chain.spare_failure_rate * (held + drifting)
+    # (of satellites that are replaced, and spares)
+    failures = chain.failures - repairs + spare_failures
+    shortage = min(stocks.shortage, float(chain.satellites_per_plane))
+    return SparesMetrics(
+        plane_stock=stocks.plane_stock,
+        parking_stock=stocks.parking_stock,
+        drifting_stock=drifting,
+        plane_fill_rate=stocks.plane_fill,
+        parking_fill_rate=stocks.parking_fill,
+        total_fill_rate=stocks.plane_fill**chain.planes
+        * stocks.parking_fill**parking_orbits,
+        lead_time=stocks.lead,
+        plane_shortage=shortage,
+        availability=1 - shortage / chain.satellites_per_plane,
+        parking_outage=stocks.outage,
+        manufacturing=costs.satellite * failures,
+        holding=costs.holding
+        * (held + (drifting if costs.hold_drifting else 0.0) + repairs * repair_years),
+        launch=get_launch_cost(failures),
+        maneuvering=costs.maneuvering * propellant * stocks.arriving * chain.planes,
+        repairing_stock=repairs * repair_years / chain.planes,
+        repairs=repairs,
+        repairing=costs.repair * repairs,
+        spare_failures=spare_failures,
     )
 
 
@@ -705,38 +764,17 @@ def evaluate_spares(
         stocks = _get_aging_stocks(chain, policy, repaired, transfers)
     else:
         stocks = _get_mean_stocks(chain, policy, repaired, transfers)
-    propellant = 0.0 if transfers is None else transfers.propellant
-    repairs = chain.failures * repaired
-    drifting = stocks.drifting * chain.planes
-    parked = stocks.parking_stock * policy.parking_orbits
-    held = stocks.plane_stock * chain.planes + parked
-    spare_failures = chain.spare_failure_rate * (held + drifting)
-    # (of satellites that are replaced, and spares)
-    failures = chain.failures - repairs + spare_failures
-    shortage = min(stocks.shortage, float(chain.satellites_per_plane))
-    return SparesMetrics(
-        plane_stock=stocks.plane_stock,
-        parking_stock=stocks.parking_stock,
-        drifting_stock=drifting,
-        plane_fill_rate=stocks.plane_fill,
-        parking_fill_rate=stocks.parking_fill,
-        total_fill_rate=stocks.plane_fill**chain.planes
-        * stocks.parking_fill**policy.parking_orbits,
-        lead_time=stocks.lead,
-        plane_shortage=shortage,
-        availability=1 - shortage / chain.satellites_per_plane,
-        parking_outage=stocks.outage,
-        manufacturing=costs.satellite * failures,
-        holding=costs.holding
-        * (held + (drifting if costs.hold_drifting else 0.0) + repairs * repair_years),
-        launch=costs.price_launch(policy.launch_size, chain.dry_mass + propellant)
-        * failures
-        / policy.launch_size,
-        maneuvering=costs.maneuvering * propellant * stocks.arriving * chain.planes,
-        repairing_stock=repairs * repair_years / chain.planes,
-        repairs=repairs,
-        repairing=costs.repair * repairs,
-        spare_failures=spare_failures,
+    mass = chain.dry_mass + (0.0 if transfers is None else transfers.propellant)
+    price = costs.price_launch(policy.launch_size, mass)
+    return _get_metrics(
+        chain,
+        costs,
+        stocks,
+        lambda satellites: price * satellites / policy.launch_size,
+        transfers=transfers,
+        parking_orbits=policy.parking_orbits,
+        repaired=repaired,
+        repair_years=repair_years,
     )
 
 
@@ -783,15 +821,16 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         self.parking_angles = 2 * math.pi * np.arange(count) / count + rng.uniform(
             0, 2 * math.pi
         )
-        mass = chain.dry_mass + (self.transfers.propellant if count else 0.0)
-        self.launch_price = costs.price_launch(policy.launch_size, mass)
+        # (the mass of each satellite launched)
+        self.mass = chain.dry_mass + (self.transfers.propellant if count else 0.0)
         # the tallies (from the start)
         self.plane_area = self.parking_area = self.drifting_area = 0.0
         self.waiting_area = self.empty_area = 0.0
         self.failures = self.filled = self.spare_failures = 0
         self.requests = self.parking_filled = 0
         self.lead_times: list[float] = []
-        self.launches = self.transferred = 0
+        self.launched = self.transferred = 0
+        self.launch_cost = 0.0
         # the times that each satellite was repaired, of those that operate and of the
         # spares of each plane, and those that are being repaired
         self.servicing = servicing
@@ -830,9 +869,10 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
 
     def launch(self) -> float:
         """Launches spares from the ground: gets their arrival."""
-        chain = self.chain
+        chain, size = self.chain, self.policy.launch_size
         if self.counting:
-            self.launches += 1
+            self.launched += size
+            self.launch_cost += self.costs.price_launch(size, self.mass)
         wait = self.rng.exponential(chain.launch_wait_years)
         return self.time + chain.procurement_years + wait
 
@@ -916,11 +956,11 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         while (
             self.units[parking]
             - len(self.parking_waiting[parking])
-            + policy.parking_order * self.parking_ordered[parking]
+            + self.parking_ordered[parking]
             <= policy.parking_reorder
         ):
-            self.parking_ordered[parking] += 1
-            self.schedule(self.launch(), "parking", parking)
+            self.parking_ordered[parking] += policy.parking_order
+            self.schedule(self.launch(), "parking", parking, policy.parking_order)
 
     def fail(self) -> None:
         """Fails a satellite of a random plane, unless none of it operates."""
@@ -1022,10 +1062,11 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         self.ordered[plane] -= count
         self.supply(plane, [0] * count)
 
-    def arrive_parking(self, parking: int) -> None:
-        """Receives an order of a parking orbit, which fills the orders waiting."""
-        self.parking_ordered[parking] -= 1
-        self.parked[parking] += self.policy.launch_size
+    def arrive_parking(self, parking: int, orders: int) -> None:
+        """Receives a launch to a parking orbit (of a number of orders of the planes),
+        which fills the orders waiting."""
+        self.parking_ordered[parking] -= orders
+        self.parked[parking] += orders * self.policy.order
         waiting = self.parking_waiting[parking]
         while waiting and self.units[parking] > 0:
             plane, ordered = waiting.popleft()
@@ -1033,8 +1074,7 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
 
     def run(self, end: float) -> SparesMetrics:
         """Runs the simulation to an end, and gets the metrics from the start."""
-        rate = self.chain.failures
-        self.schedule(self.rng.exponential(1 / rate), "failure", 0)
+        self.begin()
         while True:
             aging = self.chain.spare_failure_rate * self.in_orbit
             if aging > 0:
@@ -1046,26 +1086,35 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
                     continue
             if self.events[0][0] >= end:
                 break
-            time, number, kind, index, ordered = heapq.heappop(self.events)
-            self.advance(time)
-            if kind == "failure":
-                self.fail()
-                self.schedule(time + self.rng.exponential(1 / rate), "failure", 0)
-            elif kind == "plane":
-                self.arrive_plane(index, ordered, number)
-            elif kind == "align":
-                self.align(index, int(ordered))
-            elif kind == "repaired":
-                self.arrive_repaired(index, int(ordered))
-            else:
-                self.arrive_parking(index)
+            self.step()
         self.advance(end)
         return self.measure(end - self.start)
 
+    def begin(self) -> None:
+        """Schedules the first failure of a satellite."""
+        self.schedule(self.rng.exponential(1 / self.chain.failures), "failure", 0)
+
+    def step(self) -> None:
+        """Advances to the next event."""
+        time, number, kind, index, value = heapq.heappop(self.events)
+        self.advance(time)
+        if kind == "failure":
+            self.fail()
+            wait = self.rng.exponential(1 / self.chain.failures)
+            self.schedule(time + wait, "failure", 0)
+        elif kind == "plane":
+            self.arrive_plane(index, value, number)
+        elif kind == "align":
+            self.align(index, int(value))
+        elif kind == "repaired":
+            self.arrive_repaired(index, int(value))
+        else:
+            self.arrive_parking(index, int(value))
+
     def measure(self, years: float) -> SparesMetrics:
         """Gets the metrics of the tallies over a duration (years)."""
-        chain, policy, costs = self.chain, self.policy, self.costs
-        count = policy.parking_orbits
+        chain, costs = self.chain, self.costs
+        count = self.policy.parking_orbits
         plane_fill = self.filled / self.failures if self.failures else math.nan
         if not count:
             parking_fill = 1.0
@@ -1089,9 +1138,9 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
             plane_shortage=shortage,
             availability=1 - shortage / chain.satellites_per_plane,
             parking_outage=self.empty_area / years / count if count else 0.0,
-            manufacturing=costs.satellite * self.launches * policy.launch_size / years,
+            manufacturing=costs.satellite * self.launched / years,
             holding=costs.holding * held / years,
-            launch=self.launch_price * self.launches / years,
+            launch=self.launch_cost / years,
             maneuvering=costs.maneuvering * propellant * self.transferred / years,
             repairing_stock=self.repairing_area / years / chain.planes,
             repairs=self.repaired / years,

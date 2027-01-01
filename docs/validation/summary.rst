@@ -784,6 +784,18 @@ Trade Studies
        the ground for each plane, most for planes of few satellites. No published case of planes that share spares on
        the ground was found, nor a record of one
        (:doc:`trade_studies/ValidateSharedSpares`)
+   * - Spares of several constellations that share launches and parking orbits (`JointSupplyChain`,
+       `JointSparesPolicy`, `evaluate_joint_spares`, `simulate_joint_spares`)
+     - Kim et al. (2025): three constellations of 480 to 572 satellites at 1,100 to 1,300 km, whose spares share the
+       launches of a large launcher
+     - Yearly costs of the published separate policies within 0.2%, if spares take ten times as long to rise as the
+       printed mass flow rates give (1.2% otherwise). For the published shared policy, fill rates of planes within
+       0.1 points, and a cost of 700 million USD rather than 718: the published cost of launches is 10% more than its
+       rule allows, as an independent count confirms. The formula is within 1% of simulated costs, or 2% if parking
+       orbits often run out, with fill rates of parking orbits up to 2 points too low for shared launches. Sharing
+       saves 8% between the cheapest policies found, or 3% with the published limit on parked spares (published:
+       3.6%). No record of constellations that share launches of spares was found
+       (:doc:`trade_studies/ValidateJointSpares`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
      - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
@@ -1079,8 +1091,12 @@ Not Modeled
 * Orders optimized for several planes together, other than for the satellites on
   the ground that they share: `ReplenishmentModel` plans each plane alone, and
   `SharedStockModel` planes alike, for satellites that fail at a constant rate.
-  Planes that share launches, or lose more coverage as others do, may have better
-  policies.
+  Planes that lose more coverage as others do may have better policies.
+* Launches of spares shared by several planes without a parking orbit, whose
+  satellites drift to their planes, and missions whose types of satellite share
+  launches of spares or parking orbits (`RestorationPolicy.resupply`):
+  `JointSparesPolicy` holds for the spares and costs of constellations in steady
+  state, not for what they observe.
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.

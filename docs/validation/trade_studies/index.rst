@@ -29,3 +29,4 @@ These notebooks test correlated cost risk, production blocks, and study periods 
   ValidateServicing.ipynb
   ValidateAdaptiveOrders.ipynb
   ValidateSharedSpares.ipynb
+  ValidateJointSpares.ipynb

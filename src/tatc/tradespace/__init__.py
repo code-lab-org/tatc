@@ -101,6 +101,13 @@ from .missions.failures import (
     _renamed,
     policy_space,
 )
+from .missions.joint import (
+    JointSparesMetrics,
+    JointSparesPolicy,
+    JointSupplyChain,
+    evaluate_joint_spares,
+    simulate_joint_spares,
+)
 from .missions.staging import (
     PassageDiscounts,
     StagedPath,
@@ -306,6 +313,11 @@ __all__ = [
     "SparesPolicy",
     "SupplyChain",
     "evaluate_spares",
+    "JointSparesMetrics",
+    "JointSparesPolicy",
+    "JointSupplyChain",
+    "evaluate_joint_spares",
+    "simulate_joint_spares",
     "get_parking_transfers",
     "simulate_spares",
     "escalate",
