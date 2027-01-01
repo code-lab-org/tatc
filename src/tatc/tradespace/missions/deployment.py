@@ -1062,10 +1062,11 @@ class DeploymentSchedule:
         manifest = _Manifest(deployment, deployment.production)
         if policy.resupply is not None:
             joint = isinstance(policy.resupply, JointResupply)
+            if joint:
+                kinds = [p.kind for p in deployment.planes if p.satellites > 0]
+                policy.resupply.check(list(dict.fromkeys(kinds)))
             for index, plane in enumerate(deployment.planes):
                 if plane.satellites > 0:
-                    if joint:
-                        policy.resupply.slots_of(plane.kind)  # (which checks them)
                     check_orders(
                         policy.resupply_of(plane.kind),
                         index,

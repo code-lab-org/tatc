@@ -534,21 +534,96 @@ class FailureModel:
         return _per_type(self.production_delay_years, kind, "production delay")
 
 
+_OF_TYPE = {
+    "order": "orders",
+    "reorder": "reorders",
+    "parking_level": "parking_levels",
+    "flight_years": "flight_years",
+    "size": "sizes",
+}
+"""dict[str, str]: The names in a design of the values of a type of satellite, and the
+fields of a `JointSparesPolicy` (or a `JointResupply`) with those of every type."""
+
+
+def _check_names(given: Mapping[Any, Any], known: set[Any], where: str) -> None:
+    """Checks that a group of values for a `JointResupply` has any that it knows, and none
+    of a `SparesPolicy` that it does not (others are ignored, see `configure`)."""
+    unknown = ({item.name for item in fields(SparesPolicy)} - known) & set(given)
+    if known.isdisjoint(given):
+        unknown = set(given)
+    if unknown:
+        raise ValueError(
+            f"a JointResupply has no values named {sorted(unknown, key=str)} {where} "
+            + f"(there are {sorted(known, key=str)})"
+        )
+
+
+def _unwrap(value: Any) -> Any:
+    """Gets the value of a choice, or another as it is."""
+    return value.value if isinstance(value, ChoiceValues) else value
+
+
+def _configure_joint(base: JointResupply, value: Values) -> JointResupply:
+    """
+    Gets the policy of types of satellite that share launches of a design (see
+    `_configure_resupply`), from that of a base: by the fields of a `JointResupply` and of
+    its policy, by values of one type that are for every type (such as `order`, see
+    `_OF_TYPE`, unless `orders` are given), and by groups of these for each type.
+    """
+    given = {name: _unwrap(item) for name, item in value.items()}
+    names = {item.name for kind in (base, base.policy) for item in fields(kind)}
+    every = set(_OF_TYPE) - names
+    policy = given.pop("policy", base.policy)
+    if isinstance(policy, Values):
+        policy = configure(base.policy, policy)
+    policy = configure(policy, given)
+    # (at once, as both may have another number of types)
+    joint = configure(base, given, policy=policy)
+    if value:
+        _check_names(value, names | every | set(joint.kinds), "for every type")
+    alike = {name: given[name] for name in every if name in given}
+    alike = {n: item for n, item in alike.items() if _OF_TYPE[n] not in given}
+    groups = [(index, alike) for index in range(len(joint.kinds))]
+    for index, kind in enumerate(joint.kinds):
+        if kind in given and kind not in names:
+            group = given[kind]
+            if not isinstance(group, Values):
+                raise ValueError(
+                    f"a JointResupply needs a group of values of type {kind!r}, not "
+                    + f"{group!r}"
+                )
+            if group:
+                _check_names(group, set(_OF_TYPE), f"for type {kind!r}")
+            groups.append((index, group))
+    sizes = list(joint.sizes)
+    values = {
+        name: list(getattr(policy, name))
+        for name in _OF_TYPE.values()
+        if name != "sizes"
+    }
+    for index, group in groups:
+        for name, field_name in _OF_TYPE.items():
+            if name in group:
+                items = sizes if name == "size" else values[field_name]
+                items[index] = _unwrap(group[name])
+    return replace(joint, sizes=sizes, policy=replace(policy, **values))
+
+
 def _configure_resupply(base: Any, value: Any) -> Any:
     """
     Gets the policy of the spares by reorder points of a design (see `configure`),
     from that of a base policy (the default if it has none): a group of the values of
     a `SparesPolicy` (see `spares_space`), or of an `OrderPolicy` if the base policy has
     one, configures it (or that of each type of satellite), and a group of others gives
-    that of each type of satellite. A group configures a `JointResupply` and its policy.
+    that of each type of satellite. A group configures a `JointResupply` and its policy
+    (see `_configure_joint`).
     """
     if isinstance(value, ChoiceValues):
         value = value.value
     if not isinstance(value, Values):
         return value
     if isinstance(base, JointResupply):
-        base = configure(base, value)
-        return replace(base, policy=configure(base.policy, value))
+        return _configure_joint(base, value)
     policies = tuple(base.values()) if isinstance(base, Mapping) else (base,)
     if all(policy is None for policy in policies):
         policies = (SparesPolicy,)
@@ -910,9 +985,20 @@ def policy_space(
 
         policy_space(restore=True, resupply=spares_space(reorder=Integer(0, 3)))
 
-    or a group of such groups (or policies), by type of satellite. A constraint
-    excludes them with other spares, or without restoration. So is the servicing of
-    satellites in orbit (see `ServicingPolicy`)::
+    or a group of such groups (or policies), by type of satellite. Types that share
+    launches have the values of a `JointResupply` and its `JointSparesPolicy`, from that
+    of the base policy, and groups by type of an `order`, a `reorder`, a `parking_level`,
+    a `size`, and `flight_years`::
+
+        policy_space(
+            restore=True,
+            resupply=DesignSpace(
+                launch_slots=Integer(30, 40), radar=DesignSpace(order=Integer(1, 2))
+            ),
+        )
+
+    A constraint excludes them with other spares, or without restoration. So is the
+    servicing of satellites in orbit (see `ServicingPolicy`)::
 
         policy_space(servicing=DesignSpace(servicers=Integer(1, 4), repairable=0.25))
 

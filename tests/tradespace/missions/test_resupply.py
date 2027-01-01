@@ -21,11 +21,13 @@ from tatc.tradespace import (
     Choice,
     CostModel,
     DeploymentSchedule,
+    Derived,
     DesignSpace,
     ExponentialDelay,
     ExponentialLifetime,
     FailureModel,
     Failures,
+    Fixed,
     Infeasible,
     Integer,
     JointResupply,
@@ -51,7 +53,7 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.missions.events import count_launches
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.resupply import fill_launch
+from tatc.tradespace.missions.resupply import Stocks, fill_launch
 from tatc.tradespace.missions.simulation import _Simulation
 from tatc.utils.orbital import compute_j2_raan_rate
 from tests.tradespace.missions.test_failures import _Fixed, _walker
@@ -828,6 +830,93 @@ class TestJoint(unittest.TestCase):
         self.assertEqual({l.kind for l in history.launches}, {"a"})
         self.assertIn("spare", {l.purpose for l in history.launches})
 
+    def test_retired_planes(self):
+        """An order of a plane that is retired meanwhile leaves a parking orbit with more
+        than its level, which takes nothing from what other types lack or ordered."""
+        resupply = JointResupply(
+            JointSparesPolicy([2, 1], [0, 1], [3, 8], 5, PARKING_ALTITUDE),
+            ["a", "b"],
+            launch_capacity=8,
+        )
+        deployment = DeploymentSchedule(years=15).plan(
+            {"a": _walker(3, 4), "b": _walker(1, 4)},
+            policy=RestorationPolicy(
+                resupply=resupply, procurement_years=2.0, detection_years=0.0
+            ),
+            stages=[Stage([2], 6.0, reconfigure=[0, 1])],
+            capability=_capability(4, 4),
+        )
+        above = []
+        order = Stocks._order_joint  # pylint: disable=protected-access
+
+        def watch(stocks, time, last):
+            # pylint: disable=protected-access
+            levels = [resupply.level_of(item.kind) for item in stocks.parking]
+            above.extend(
+                stocks._position(k) > level
+                for k, level in enumerate(levels)
+                if stocks.since[k] is not None
+            )
+            before = list(stocks.coming)
+            launched = len(
+                stocks.simulation.open.get(stocks.simulation._line(0, 0), ())
+            )
+            order(stocks, time, last)
+            change = [b - a for a, b in zip(before, stocks.coming)]
+            bookings = stocks.simulation.open.get(stocks.simulation._line(0, 0), ())
+            loads = [item.loads for item in list(bookings)[launched:]]
+            for k, item in enumerate(stocks.parking):
+                count = sum(load.get(k, 0) for load in loads)
+                self.assertEqual(change[k] * item.policy.order, count)
+
+        with mock.patch.object(Stocks, "_order_joint", watch):
+            # (in which it has more as the other type orders a launch)
+            for seed in (1, 11, 22):
+                deployment.simulate(FailureModel(ExponentialLifetime(0.6)), seed)
+        self.assertGreater(sum(above), 0)
+
+    def test_types_without_satellites(self):
+        """The types that a deployment has fill its launches without the others."""
+
+        def deploy(resupply):
+            return DeploymentSchedule(years=12).plan(
+                {"a": _walker(2, 4)},
+                policy=RestorationPolicy(resupply=resupply),
+                capability=_capability(2, 4),
+            )
+
+        with self.assertRaisesRegex(Infeasible, "at most 6 slots") as caught:
+            deploy(self.RESUPPLY)
+        self.assertEqual(caught.exception.violation, 1)
+        # (also if an order of the other would be a launch of its own)
+        policy = configure(self.POLICY, launch_slots=6)
+        history = deploy(
+            configure(self.RESUPPLY, policy=policy, sizes=(1, 9))
+        ).simulate(FailureModel(), 0)
+        spares = [l for l in history.launches if l.purpose == "spare"]
+        self.assertEqual([l.satellites for l in spares], [6, 6])
+        self.assertEqual({l.time for l in spares}, {history.begin})
+
+    def test_shares_the_cost_of_a_launch(self):
+        """Each type pays for the slots that it fills of a launch, so that the growth of
+        its costs applies to them."""
+        history = self._deploy().simulate(self.MODEL, 1)
+        launches = {}
+        for index, launch in enumerate(history.launches):
+            key = index if launch.vehicle is None else (launch.vehicle,)
+            slots = launches.setdefault(key, {"a": 0, "b": 0})
+            slots[launch.kind] += launch.satellites * {"a": 1, "b": 2}[launch.kind]
+        self.assertTrue(any(min(slots.values()) > 0 for slots in launches.values()))
+        model = CostModel(SatelliteCost(0.0, 0.0), launch=LaunchCost(per_launch=3.0))
+        for kind in "ab":
+            expected = sum(
+                3 * (1 + slots[kind] / sum(slots.values()))
+                for slots in launches.values()
+            )
+            growth = {"launch": {"a": 1, "b": 1, kind: 2}}
+            estimate = model.estimate(history, growth=growth)
+            self.assertAlmostEqual(estimate.launch, expected)
+
     def test_prices_a_launch_once(self):
         """The types share the cost of a launch."""
         history = self._deploy().simulate(self.MODEL, 1)
@@ -952,6 +1041,82 @@ class TestJoint(unittest.TestCase):
             )
         }
         self.assertEqual(found, {(u, c) for u in (6, 7, 8) for c in (8, 9)})
+
+    def _configure(self, **values):
+        """The policies of a design space of a group of values."""
+        space = DesignSpace(resupply=DesignSpace(**values))
+        base = RestorationPolicy(resupply=self.RESUPPLY)
+        return [configure(base, design).resupply for design in space.enumerate()]
+
+    def test_space_by_type(self):
+        """Groups by type give the values of each type of satellite."""
+        found = self._configure(
+            a=DesignSpace(order=Integer(1, 3)),
+            b=Choice(
+                one=DesignSpace(order=1, parking_level=6),
+                two=DesignSpace(order=2, reorder=0, flight_years=0.1, size=1),
+            ),
+            launch_slots=8,
+        )
+        values = {
+            (r.policy.orders, r.policy.reorders, r.policy.parking_levels, r.sizes)
+            for r in found
+        }
+        self.assertEqual(
+            values,
+            {((n, 1), (0, 1), (3, 6), (1, 2)) for n in (1, 2, 3)}
+            | {((n, 2), (0, 0), (3, 5), (1, 1)) for n in (1, 2, 3)},
+        )
+        self.assertEqual({r.policy.launch_slots for r in found}, {8})
+        flights = {r.policy.flight_years for r in found}
+        self.assertEqual(flights, {(None, None), (None, 0.1)})
+
+    def test_space_of_every_type(self):
+        """A value of one type is for every type, but those with their own."""
+        (found,) = self._configure(order=3, reorder=2, b=DesignSpace(order=1))
+        self.assertEqual(found.policy.orders, (3, 1))
+        self.assertEqual(found.policy.reorders, (2, 2))
+        # (or only names a value from which those of each are derived)
+        (found,) = self._configure(order=3, orders=Derived(lambda d: (d.order, 1)))
+        self.assertEqual(found.policy.orders, (3, 1))
+
+    def test_space_of_types(self):
+        """A design may give another number of types with their policy."""
+        policy = {
+            "orders": (2,),
+            "reorders": (0,),
+            "parking_levels": (4,),
+            "flight_years": (None,),
+        }
+        expected = JointResupply(
+            configure(self.POLICY, **policy), ["a"], launch_capacity=8, sizes=[1]
+        )
+        types = {"kinds": Fixed(("a",)), "sizes": Fixed((1,))}
+        fixed = {name: Fixed(value) for name, value in policy.items()}
+        for values in (
+            fixed,
+            {"policy": DesignSpace(**fixed)},
+            {"policy": Fixed(expected.policy)},
+            {"policy": Choice(only=expected.policy)},
+        ):
+            with self.subTest(values=list(values)):
+                self.assertEqual(self._configure(**types, **values), [expected])
+
+    def test_space_of_unknown_names(self):
+        """Names that the policy does not have raise errors, as all designs would
+        otherwise have the same."""
+        for values, name in (
+            ({"oder": 2}, "oder"),
+            ({"parking_reorder": Integer(0, 1), "launch_slots": 7}, "parking_reorder"),
+            ({"c": DesignSpace(order=2)}, "c"),
+            ({"a": DesignSpace(oder=2)}, "oder"),
+            ({"a": DesignSpace(order=2, parking_order=3)}, "parking_order"),
+        ):
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(ValueError, f"named \\['{name}'\\]"):
+                    self._configure(**values)
+        with self.assertRaisesRegex(ValueError, "a group of values of type 'a'"):
+            self._configure(a=SparesPolicy(2, 1))
 
 
 class TestStudy(unittest.TestCase):

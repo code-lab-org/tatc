@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -277,7 +277,8 @@ class JointResupply:
     Args:
         policy (JointSparesPolicy): The policy, in which each type is a constellation.
         kinds (Sequence[Any]): The types, in the order of the policy: every type of the
-            deployment.
+            deployment. Those without satellites in it have no spares, so that the others
+            need to fill its launches.
         launch_capacity (int): The slots of a shared launch. That of the other launches of
             the mission is not used (see `DeploymentSchedule.launch_capacity`).
         sizes (Sequence[int] | None): The slots that a satellite of each type takes, or
@@ -352,6 +353,18 @@ class JointResupply:
         """
         return self.policy.parking_levels[self._index(kind)]
 
+    def size_of(self, kind: Any) -> int:
+        """
+        Gets the slots of a launch that a satellite of a type takes.
+
+        Args:
+            kind (Any): The type.
+
+        Returns:
+            int: the slots
+        """
+        return self.sizes[self._index(kind)]
+
     def slots_of(self, kind: Any) -> int:
         """
         Gets the slots of a launch that an order of a plane of a type takes.
@@ -362,8 +375,28 @@ class JointResupply:
         Returns:
             int: the slots
         """
-        index = self._index(kind)
-        return self.policy.get_slots(self.sizes, self.launch_capacity)[index]
+        return self.size_of(kind) * self.policy.orders[self._index(kind)]
+
+    def check(self, kinds: Sequence[Any]) -> None:
+        """
+        Checks the policy of the types that a deployment has satellites of.
+
+        Args:
+            kinds (Sequence[Any]): The types.
+
+        Raises:
+            ValueError: If a type has no policy.
+            Infeasible: If the policy of these types alone does not suit the launches (see
+                `JointSparesPolicy.get_slots`).
+        """
+        used = [self._index(kind) for kind in kinds]
+        names = ("orders", "reorders", "parking_levels", "flight_years")
+        values = {
+            name: [getattr(self.policy, name)[index] for index in used]
+            for name in names
+        }
+        sizes = [self.sizes[index] for index in used]
+        replace(self.policy, **values).get_slots(sizes, self.launch_capacity)
 
 
 def fill_launch(
@@ -1102,8 +1135,9 @@ class Stocks:
         slots = [self.joint.slots_of(item.kind) for item in items]
         levels = [self.joint.level_of(item.kind) for item in items]
         while True:
+            # (with more than its level if orders of planes retired since did not take it)
             orders = fill_launch(
-                [level - self._position(k) for level, k in zip(levels, kinds)],
+                [max(level - self._position(k), 0) for level, k in zip(levels, kinds)],
                 slots,
                 self.joint.policy.launch_slots,
                 self.joint.launch_capacity,
@@ -1116,8 +1150,8 @@ class Stocks:
             }
             if not loads or not self.simulation.order_joint(time, loads):
                 return
-            for parking, count in zip(kinds, orders):
-                self.coming[parking] += count
+            for parking, count in loads.items():
+                self.coming[parking] += count // self.parking[parking].policy.order
 
     def arrive_parking(self, time: float, loads: dict[int, int], failed: bool) -> None:
         """A launch of spares reaches a parking orbit (each type with a stock of its own

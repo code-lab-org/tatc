@@ -71,6 +71,7 @@ from ...constants import JULIAN_YEAR_S
 from .deployment import Deployment
 from .events import _per_type, count_launches
 from .mission import MissionHistory
+from .resupply import JointResupply
 from ..nodes import Uncertain
 from ..space import DesignSpace
 from ..values import is_number
@@ -1150,7 +1151,9 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
         "growth_wide"}}` in a `MissionPlan`) are independent between types
         but shared by the designs of each type of a replicate (with common
         random numbers, see `Design.realize`), so that the costs of designs
-        are correlated by the types of satellites they share. Do not use
+        are correlated by the types of satellites they share. The cost of a
+        launch that types share (see `JointResupply`) is split by the slots
+        that each fills, to which its factor applies. Do not use
         uncertain growth in constraints of a design space, which see their
         nominal values (`NaN`).
 
@@ -1294,15 +1297,31 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
     ) -> int:
         """
         Adds the price of each launch when it flies (of a shared launch,
-        once, see `Launch.vehicle`), returning the launches.
+        once, see `Launch.vehicle`), returning the launches. Types that share a
+        launch each pay for the share of its slots that they fill.
         """
-        priced: set[int] = set()
+        resupply = history.deployment.policy.resupply
+        joint = resupply if isinstance(resupply, JointResupply) else None
+        aboard: dict[int, dict[Any, int]] = {}  # (the slots of each type)
+        for launch in history.launches:
+            if launch.vehicle is not None:
+                slots = aboard.setdefault(launch.vehicle, {})
+                size = 1 if joint is None else joint.size_of(launch.kind)
+                filled = launch.satellites * size
+                slots[launch.kind] = slots.get(launch.kind, 0) + filled
+        paid: set[tuple[int, Any]] = set()
         for launch in history.launches:
             mass = masses.get(launch.kind) or 0.0
-            shared = launch.vehicle in priced
+            share = 1.0
             if launch.vehicle is not None:
-                priced.add(launch.vehicle)
-            price = self.launch.price(launch.satellites, mass, shared=shared)
+                # (with the first record of the type)
+                slots = aboard[launch.vehicle]
+                share = 0.0
+                if (launch.vehicle, launch.kind) not in paid:
+                    share = slots[launch.kind] / sum(slots.values())
+                    paid.add((launch.vehicle, launch.kind))
+            price = self.launch.price(launch.satellites, mass, shared=True)
+            price += share * self.launch.per_launch
             add("launch", [(launch.time, price)], launch.kind)
         return count_launches(history.launches)
 
