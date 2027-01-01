@@ -149,7 +149,7 @@ Failures
 
 .. autoclass:: tatc.tradespace.FailureModel
    :members: life_of, launch_delay_of, production_delay_of, holds_launches,
-      delays_production, loses_instruments, is_random
+      delays_production, loses_instruments, spare_aging_of, ages_spares, is_random
 
 .. autoclass:: tatc.tradespace.missions.failures.Lifetime
    :members: survival, hazard, cumulative_hazard, sample, from_uniform, dimensions, stressed

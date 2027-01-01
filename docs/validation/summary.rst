@@ -761,13 +761,15 @@ Trade Studies
    * - Orders that adapt to the state of a constellation (`ReplenishmentModel`, `solve_orders`, `solve_stocks`,
        `OrderPolicy`)
      - Zheng and Federgruen (1991): 24 ordering problems with their optimal policies and costs (Table I); Sumter
-       (2003): optimal replacement of the satellites of a constellation
+       (2003): optimal replacement of the satellites of a constellation; She and Pecht (1992): the reliability of a
+       system with warm standby
      - All 24 policies the same, and their costs to three decimals; the costs of Sumter to three decimals, with
        spares on the ground (those of one satellite with other inputs than its text states); expected results within
        1.2 standard errors of simulated missions; in an example over 12 years, adapting saves 6.9% of the cost of a
        fixed reorder point, of which stopping orders in time saves 6.2%, and spares on the ground save 1.1% at most
-       if planes have enough in orbit, but 7% to 54% if they have none. Both references are models, not records of
-       constellations
+       if planes have enough in orbit, but 7% to 54% if they have none. Spares that fail in orbit
+       (`FailureModel.spare_aging`): planes without orders within 1.3 standard errors of the formula. The references
+       are models, not records of constellations
        (:doc:`trade_studies/ValidateAdaptiveOrders`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
@@ -1054,8 +1056,10 @@ Not Modeled
   images it plans).
 * Partial failures other than of whole instruments, such as channels lost, noise,
   or power that degrades: `FailureModel` gives each instrument one life, after
-  which its observations are lost. Instruments fail independently of each other,
-  and spares in orbit keep their instruments and propellant until they are used.
+  which its observations are lost. Instruments fail independently of each other.
+* Spares in orbit that use propellant as they wait, and those of parking orbits
+  that fail: only the spares in the planes of a mission may age
+  (`FailureModel.spare_aging`).
 * The supplies and failures of servicers in orbit: `ServicingPolicy` limits the
   delta-v of each visit, but not what a servicer carries or uses in all. Repairs
   and refueling always succeed, and servicers that stay attached to a satellite,

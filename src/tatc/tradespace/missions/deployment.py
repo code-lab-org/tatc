@@ -177,7 +177,8 @@ class Stage:
             reconfiguration take to move, or `None` to compute it for each (see
             `MissionTransfers`).
         on_failure (bool): Whether the stage is also decided each time that a
-            failure of a satellite or a launch is known.
+            failure of a satellite (also of a spare that waits in orbit, if they
+            age) or a launch is known.
     """
 
     planes: Sequence[int] | int
