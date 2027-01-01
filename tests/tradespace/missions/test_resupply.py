@@ -608,6 +608,38 @@ class TestParking(unittest.TestCase):
         )
         self.assertEqual({item.plane for item in history.resupplies}, {1})
 
+    def test_ages_by_type(self):
+        """The spares of a parking orbit age as satellites of its type do."""
+        for aged, other in (("a", "b"), ("b", "a")):
+            with self.subTest(aged=aged):
+                deployment = DeploymentSchedule(years=15).plan(
+                    {"a": _walker(2, 2), "b": _walker(1, 4)},
+                    policy=RestorationPolicy(resupply=PARKING),
+                    capability=_capability(2, 4),
+                )
+                model = FailureModel(
+                    ExponentialLifetime(0.3), spare_aging={aged: 1.0, other: 0.0}
+                )
+                history = deployment.simulate(model, 1)
+                # (each has two parking orbits, and only those of one type lose spares)
+                kinds = [item.kind for item in deployment.parking]
+                planes = {
+                    plane for _, plane in history.spare_failures if plane is not None
+                }
+                self.assertTrue(
+                    all(deployment.planes[plane].kind == aged for plane in planes)
+                )
+                lost = {kind: 0 for kind in kinds}
+                for launch in history.launches:
+                    if launch.parking is not None:
+                        lost[launch.kind] += launch.satellites
+                for item in history.resupplies:
+                    lost[kinds[item.parking]] -= item.satellites
+                for parking, kind in enumerate(kinds):
+                    lost[kind] -= [n for *_, k, n in history.stocks if k == parking][-1]
+                self.assertGreater(lost[aged], 2)
+                self.assertEqual(lost[other], 0)
+
     def test_retired_planes(self):
         """Spares on their way to a plane that is retired meanwhile are not stored."""
         policy = configure(PARKING, parking_orbits=1)

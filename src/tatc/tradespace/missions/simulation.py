@@ -388,11 +388,6 @@ class _Simulation:
         # the spares in orbit, if they age
         self.storage: Storage | None = None
         if seed is not None and model.ages_spares:
-            if deployment.parking:
-                raise ValueError(
-                    "the spares of parking orbits do not age: spare_aging needs a "
-                    + "policy without them (see SparesPolicy.parking_orbits)"
-                )
             self.storage = Storage(self)
             self.history.spare_failures = []
         # the propellant of the satellites, if it limits their lives, and the factor of
@@ -1459,10 +1454,28 @@ class _Simulation:
             spares = [
                 self.storage.launch(time, arrival, plane, ordered) for _ in spares
             ]
-            self.history.transits.extend(
-                (time, min(end, spare.fails), 1) for spare in spares
-            )
+            self._transit(time, end, spares)
         self._push(arrival, "spares", plane, spares, ordered)
+
+    def _transit(self, time: float, end: float, spares: Sequence[Any]) -> None:
+        """Spares that age are on the way, until they fail."""
+        self.history.transits.extend(
+            (time, min(end, spare.fails), 1) for spare in spares if spare.fails > time
+        )
+
+    def send_parked(
+        self, time: float, arrival: float, parking: int, plane: int, count: int
+    ) -> None:
+        """Spares of a parking orbit go to a plane that ordered them."""
+        end = min(arrival, self.end)
+        if self.storage is None:
+            spares: list[Any] = [None] * count
+            self.history.transits.append((time, end, count))
+        else:
+            place = self._line(plane, parking)
+            spares = self.storage.send(time, arrival, place, plane, count)
+            self._transit(time, end, spares)
+        self._push(arrival, "spares", plane, spares, True)
 
     def _on_spares(
         self, time: float, plane: int, spares: list[Any], ordered: bool
@@ -1634,10 +1647,31 @@ class _Simulation:
         unknown = 0 if self.storage is None else len(self.storage.unknown[plane])
         return self.spares[plane] + unknown
 
-    def lose_spare(self, time: float, plane: int, waits: bool) -> None:
-        """A spare of a plane fails as it waits, or on the way there."""
-        self._park(time, plane, -int(waits))
-        self.history.spare_failures.append((time, plane))
+    def store_parked(self, time: float, parking: int, count: int) -> None:
+        """Spares are launched to a parking orbit."""
+        if self.storage is not None:
+            for _ in range(count):
+                self.storage.store(time, self._line(0, parking))
+
+    def find_parked(self, time: float, parking: int) -> None:
+        """The spares of a parking orbit that failed are known, as a plane needs them."""
+        if self.storage is not None:
+            self.storage.discover(time, self._line(0, parking), None)
+
+    def unknown_parked(self, parking: int) -> int:
+        """The spares of a parking orbit that failed without it being known yet."""
+        if self.storage is None:
+            return 0
+        return len(self.storage.unknown[self._line(0, parking)])
+
+    def lose_spare(self, time: float, place: int, waits: bool) -> None:
+        """A spare of a plane (or parking orbit) fails as it waits, or on the way there."""
+        planes = len(self.deployment.planes)
+        if place < planes:
+            self._park(time, place, -int(waits))
+        else:
+            self.stocks.keep(time, place - planes, -1)
+        self.history.spare_failures.append((time, place if place < planes else None))
         self._alert(time)
 
     def miss_spare(
@@ -1652,11 +1686,14 @@ class _Simulation:
     def replace_spares(
         self, time: float, plane: int, count: int, needed: bool = False
     ) -> None:
-        """Spares of a plane are known to have failed, in place of which its policy
-        may order others (which it does anyway once one is needed, if it orders at
-        reorder points), unless the plane has (or awaits) as many as it is to have, such
-        as with a satellite that was not needed."""
-        if self.stocks is not None:
+        """Spares of a plane (or parking orbit) are known to have failed, in place of
+        which its policy may order others (which it does anyway once one is needed, if it
+        orders at reorder points), unless the plane has (or awaits) as many as it is to
+        have, such as with a satellite that was not needed."""
+        planes = len(self.deployment.planes)
+        if plane >= planes:
+            self.stocks.order_parking(time, plane - planes)
+        elif self.stocks is not None:
             if not needed:
                 self.stocks.order(time, plane)
         elif self.policy.restore and self.policy.replenish:

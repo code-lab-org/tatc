@@ -40,6 +40,9 @@ MODEL = FailureModel(LIFE, spare_aging=0.5)
 
 
 def _get_satellites(planes, per_plane, instruments):
+    """Satellites with the instruments given, which may be by plane (a dictionary)."""
+    if not isinstance(instruments, dict):
+        instruments = dict.fromkeys(range(planes), instruments)
     return [
         Satellite(
             name=f"{plane}-{k}",
@@ -50,7 +53,7 @@ def _get_satellites(planes, per_plane, instruments):
                 true_anomaly=360 * k / per_plane,
                 epoch=datetime(2026, 1, 1, tzinfo=timezone.utc),
             ),
-            instruments=[Instrument(name=name) for name in instruments],
+            instruments=[Instrument(name=name) for name in instruments[plane]],
         )
         for plane in range(planes)
         for k in range(per_plane)
@@ -123,14 +126,6 @@ class TestSpareAging(unittest.TestCase):
         history = deployment.simulate(FailureModel(LIFE), 1)
         self.assertNotIn("spare failures", history.metrics())
         self.assertIn("spare failures", deployment.simulate(MODEL, 1).metrics())
-
-    def test_parking_orbits(self):
-        """The spares of parking orbits cannot age."""
-        policy = SparesPolicy(1, 0, parking_orbits=1, parking_altitude=700e3)
-        deployment = _plan(2, resupply=policy)
-        deployment.simulate(FailureModel(LIFE), 1)
-        with self.assertRaisesRegex(ValueError, "parking orbits do not age"):
-            deployment.simulate(MODEL, 1)
 
 
 class TestStorage(unittest.TestCase):
@@ -572,3 +567,194 @@ class TestReplenishmentModel(unittest.TestCase):
             with self.subTest(name=name):
                 error = values.std() / len(values) ** 0.5
                 self.assertAlmostEqual(found[name], values.mean(), delta=4 * error)
+
+
+class TestParkedSpares(unittest.TestCase):
+    """Test cases for spares that age in parking orbits. The parking orbit of a mission
+    of one plane is its second place, so that its spares are drawn by `(11, 1, number)`.
+    Its plane of two satellites orders a spare once one fails.
+    """
+
+    def _simulate(self, lives, *, policy=None, **options):
+        policy = {"order": 1, "reorder": -1, "flight_years": 0.1} | (policy or {})
+        deployment = _plan(
+            1,
+            2,
+            resupply=SparesPolicy(parking_orbits=1, parking_altitude=400e3, **policy),
+            **options,
+        )
+        history = _simulate(deployment, lives)
+        begin = history.begin
+        failed = [(time - begin, plane) for time, plane in history.spare_failures]
+        flown = [l.time - begin for l in history.launches if l.parking is not None]
+        return history, failed, flown
+
+    def test_replaced(self):
+        """A spare that fails as it waits is replaced once that is known."""
+        # (launched at 0.2, it ages half as fast as a satellite)
+        history, failed, flown = self._simulate(
+            {(11, 1, 1): 1.0}, years=5, detection_years=0.5
+        )
+        np.testing.assert_allclose([time for time, _ in failed], [2.2])
+        self.assertIsNone(failed[0][1])
+        np.testing.assert_allclose(flown, [0.2, 2.9])
+        stocks = [
+            (a - history.begin, b - history.begin, n) for a, b, _, n in history.stocks
+        ]
+        np.testing.assert_allclose(
+            stocks, [(0, 0.2, 0), (0.2, 2.2, 1), (2.2, 2.9, 0), (2.9, 5, 1)]
+        )
+        self.assertEqual(
+            sum(n * (b - a) for a, b, n in history.parked),
+            sum(n * (b - a) for a, b, _, n in history.stocks),
+        )
+        metrics = history.metrics()
+        self.assertEqual(metrics["spare failures"], 1)
+        self.assertAlmostEqual(metrics["parking outage"], 0.9 / 5)
+
+    def test_known_once_needed(self):
+        """A spare that failed is known once a plane needs it."""
+        for reserve in (True, False):
+            with self.subTest(reserve=reserve):
+                history, failed, flown = self._simulate(
+                    {(11, 1, 1): 1.0, (0, 0, 0, 0): 3.0},
+                    policy={"reserve": reserve},
+                    years=10,
+                    detection_years=4.0,
+                )
+                np.testing.assert_allclose([time for time, _ in failed], [2.2])
+                # the failure at 3 is known at 7, and that of the spare at 6.2
+                self.assertAlmostEqual(flown[1], 6.4)
+                history, _, flown = self._simulate(
+                    {(11, 1, 1): 6.0, (0, 0, 0, 0): 8.0},
+                    policy={"reserve": reserve},
+                    years=20,
+                    detection_years=5.0,
+                )
+                # the spare failed at 12.2, which is known as it is needed
+                needed = 13.0
+                if not reserve:
+                    parking = history.deployment.parking[0]
+                    needed += parking.wait(0, needed)
+                self.assertAlmostEqual(flown[1], needed + 0.2)
+
+    def test_known_later(self):
+        """A parking orbit counts on a spare that failed until that is known, as when it
+        sends another."""
+        history, failed, flown = self._simulate(
+            {(11, 1, 1): 1.25, (0, 0, 0, 0): 2.0},
+            policy={"parking_order": 2},
+            years=6,
+            detection_years=1.0,
+        )
+        np.testing.assert_allclose([time for time, _ in failed], [2.7])
+        self.assertAlmostEqual(history.resupplies[0].time - history.begin, 3.0)
+        np.testing.assert_allclose(flown, [0.2, 3.9])
+
+    def test_fails_on_the_way(self):
+        """A spare keeps aging as it drifts to a plane, which orders another if it fails
+        on the way."""
+        history, failed, _ = self._simulate({(0, 0, 0, 0): 1.0}, years=10)
+        (sent,) = history.resupplies
+        self.assertGreater(sent.arrival - sent.time, 0.15)
+        self.assertEqual(failed, [])
+        # (it fails just before it arrives, and then just after)
+        arrival = sent.arrival - history.begin
+        for early in (0.01, -0.01):
+            with self.subTest(early=early):
+                later, failed, _ = self._simulate(
+                    {
+                        (0, 0, 0, 0): 1.0,
+                        (11, 1, 1): (arrival - early - 0.2) / 2,
+                    },
+                    years=10,
+                )
+                if early < 0:
+                    self.assertEqual((failed, len(later.resupplies)), ([], 2))
+                    # it operated for the rest of its life
+                    _, second, *_ = later.operating[0, 0]
+                    self.assertAlmostEqual(second[1] - second[0], 0.005)
+                    continue
+                np.testing.assert_allclose(failed, [(arrival - early, 0)])
+                self.assertEqual(len(later.resupplies), 2)
+                self.assertAlmostEqual(
+                    later.resupplies[1].time, later.begin + arrival - early
+                )
+                transit = [b - a for a, b, _ in later.transits]
+                self.assertAlmostEqual(transit[0], arrival - early - 1)
+
+    def test_accounts(self):
+        """Every spare launched to parking orbits goes to a plane, fails, or is left."""
+        policy = SparesPolicy(2, 0, 1, 400e3, 1, 0)
+        waited = 0
+        for seed in range(6):
+            deployment = _plan(6, 4, resupply=policy, years=12)
+            model = FailureModel(ExponentialLifetime(0.5), spare_aging=1)
+            history = deployment.simulate(model, seed)
+            flown = [l for l in history.launches if l.parking is not None]
+            launched = sum(launch.satellites for launch in flown)
+            sent = sum(item.satellites for item in history.resupplies)
+            failed = sum(plane is None for _, plane in history.spare_failures)
+            left = {parking: n for _, _, parking, n in history.stocks}
+            self.assertEqual(launched, sent + failed + sum(left.values()))
+            self.assertTrue(all(n >= 0 for *_, n in history.stocks))
+            # (orders that waited for spares are sent as these are launched)
+            times = {launch.time for launch in flown}
+            waited += sum(item.time in times for item in history.resupplies)
+        self.assertGreater(waited, 20)
+
+    def test_whole_orders(self):
+        """Spares fill an order of a plane only if they are as many, and those left are
+        of use with others."""
+        policy = {"order": 2, "parking_order": 2}
+        lives = {(11, 1, 1): 0.5, (11, 1, 2): 0.75, (11, 1, 3): 1.0}
+        history, failed, flown = self._simulate(lives, policy=policy, years=4)
+        np.testing.assert_allclose([time for time, _ in failed], [1.2, 1.7, 2.2])
+        # four are launched at 0.2, of which one is left at 2.2, too few for an order
+        np.testing.assert_allclose(flown, [0.2, 2.4])
+        self.assertEqual([n for *_, n in history.stocks], [0, 4, 3, 2, 1, 5])
+        self.assertAlmostEqual(history.metrics()["parking outage"], 0.4 / 4)
+
+    def test_instruments(self):
+        """A spare that loses all of its instruments has failed."""
+        deployment = _plan(
+            1, 2, resupply=SparesPolicy(1, -1, 1, 400e3), years=5, instruments=("A",)
+        )
+        model = dataclasses.replace(MODEL, instruments={"A": LIFE})
+        history = _simulate(deployment, {(12, 1, 1, 0): 1.0}, model)
+        np.testing.assert_allclose(
+            [time - history.begin for time, _ in history.spare_failures], [2.2]
+        )
+
+    def test_instruments_by_plane(self):
+        """A spare is of use to a plane only if the instruments of its satellites work,
+        which may be others than those of other planes."""
+        deployment = _plan(
+            2,
+            2,
+            resupply=SparesPolicy(1, -1, 1, 400e3, flight_years=0.1),
+            years=10,
+            instruments={0: ("A",), 1: ("B",)},
+        )
+        model = dataclasses.replace(MODEL, instruments={"A": LIFE, "B": LIFE})
+        # (launched at 0.2 to the third place, B would fail at 2.2 or 4.1)
+        for plane, life, expected in (
+            (0, 1.0, []),
+            (1, 1.0, [4.0]),
+            (1, 1.95, [4.1]),
+            (1, 50.0, []),
+        ):
+            with self.subTest(plane=plane, life=life):
+                lives = {(0, plane, 0, 0): 4.0, (12, 2, 1, 1): life}
+                history = _simulate(deployment, lives, model)
+                failed = [
+                    (time - history.begin, lost)
+                    for time, lost in history.spare_failures
+                ]
+                np.testing.assert_allclose([time for time, _ in failed], expected)
+                self.assertTrue(all(lost == plane for _, lost in failed))
+                # (which sends for another, and no satellite starts without instruments)
+                self.assertEqual(len(history.resupplies), 1 + len(expected))
+                self.assertEqual(len(history.failures), 1)
+                self.assertEqual(len(history.operating[plane, 0]), 2)
+                self.assertTrue(all(end > start for start, end, _ in history.transits))

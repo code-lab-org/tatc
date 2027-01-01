@@ -719,7 +719,10 @@ Trade Studies
        simulated, and a saving of 53% as published with the study's cost of transfers, which TAT-C does not model; about
        15% fewer missing if parking orbits reserve the spares ordered (TAT-C's default); parking orbits in line with
        planes within 0.15 degrees of SGP4 over 15 years; for 96 satellites at 1,000 km, without a reference, parking
-       orbits save only if some satellites may be missing, each of which costs 0.41 to 0.44 points of coverage
+       orbits save only if some satellites may be missing, each of which costs 0.41 to 0.44 points of coverage; with
+       spares that fail in orbit, also without a reference, stocks of the formula, of `simulate_spares`, and of
+       missions within about 1%, and a saving of parking orbits of 58% rather than 60% if they fail as often as
+       satellites
        (:doc:`trade_studies/ValidateSparesCoverage`)
    * - Late launches and launch on need (`FailureModel`, `ExponentialDelay`, `TriangularDelay`, `RecordedDelay`)
      - An exact formula of the availability of one satellite; GCAT: the 70 GPS satellites of Blocks II and III in

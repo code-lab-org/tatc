@@ -194,7 +194,7 @@ Mission Design and Trade Studies
      - :py:obj:`~tatc.tradespace.ReplenishmentModel` (its `max_ground`, `max_spares`, and `spare_failure_rate`), :py:obj:`~tatc.tradespace.PlaneOrder`, :py:obj:`~tatc.tradespace.FailureModel` (its `spare_aging`)
      - :doc:`/validation/trade_studies/ValidateAdaptiveOrders`
    * - How many spares should each plane have, from where, and what does the constellation see with them?
-     - :py:obj:`~tatc.tradespace.SparesPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `resupply`), :py:obj:`~tatc.tradespace.evaluate_spares`, :py:obj:`~tatc.tradespace.simulate_spares`
+     - :py:obj:`~tatc.tradespace.SparesPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `resupply`), :py:obj:`~tatc.tradespace.evaluate_spares`, :py:obj:`~tatc.tradespace.simulate_spares`, :py:obj:`~tatc.tradespace.SupplyChain` (its `spare_failure_rate`)
      - :doc:`/validation/trade_studies/ValidateSparesCoverage`, :doc:`/validation/trade_studies/ValidateSparesMultiEchelon`
    * - How does what a constellation achieves change as its planes drift and seasons pass?
      - :py:obj:`~tatc.tradespace.MissionPlan` (its `window_years`), :py:obj:`~tatc.tradespace.missions.mission.MissionWindows`
