@@ -739,6 +739,90 @@ def get_satellite_kinds(layout: Any, kind: Any = None) -> list[Any]:
     ]
 
 
+def _check_stages(stages: Sequence[Stage], planes: Sequence[PlannedPlane]) -> None:
+    """Checks that stages are of planes of a deployment, and reconfigure those of the type
+    of their own."""
+    used = {plane for stage in stages for plane in stage.planes + stage.reconfigure}
+    unknown = sorted(used - set(range(len(planes))))
+    if unknown:
+        raise ValueError(f"stages of planes that the layouts do not have: {unknown}")
+    for stage in stages:
+        kinds = {planes[plane].kind for plane in stage.planes + stage.reconfigure}
+        if stage.reconfigure and len(kinds) > 1:
+            raise ValueError(
+                "a stage reconfigures planes of the type of its own planes"
+            )
+
+
+def _get_planner(
+    deployment: Deployment, transfers: MissionTransfers
+) -> TransferPlanner:
+    """Gets the planner of transfers between the orbits of the satellites of a
+    deployment, whose first launch is at the start of the period of its capability."""
+    capability = deployment.capability
+    return TransferPlanner(
+        transfers,
+        deployment.planes,
+        capability.satellites,
+        None if capability.period is None else capability.period[0],
+    )
+
+
+def _plan_transfers(deployment: Deployment) -> None:
+    """Plans the transfers of a deployment, and checks that spares in orbit can take the
+    place of any satellite."""
+    policy = deployment.policy
+    if deployment.capability is None:
+        raise ValueError("transfers need the capability of the satellites")
+    deployment.planner = _get_planner(deployment, deployment.transfers)
+    if policy.restore and policy.drift_years is None:
+        # (also without spares planned, as a restoration may become one, so that
+        # whether a design is feasible does not depend on the failures that a
+        # simulation draws)
+        for index, plane in enumerate(deployment.planes):
+            if plane.satellites > 0:
+                deployment.planner.spare(index)
+
+
+def _plan_servicing(deployment: Deployment) -> None:
+    """Plans the travel of the servicers of a deployment, if it is computed, and checks
+    that they can do what its policy asks of them."""
+    servicing = deployment.policy.servicing
+    if servicing.travel_years is None:
+        if deployment.capability is None:
+            raise ValueError(
+                "the travel of servicers needs the capability of the satellites"
+            )
+        deployment.servicing = deployment.planner or _get_planner(
+            deployment, MissionTransfers()
+        )
+    check_servicing(servicing, deployment.propellant is not None, deployment.servicing)
+
+
+def _plan_resupply(deployment: Deployment, manifest: _Manifest) -> None:
+    """Checks that launches carry the orders of spares of a deployment, and plans its
+    parking orbits, if its policy has any."""
+    policy, planes = deployment.policy, deployment.planes
+    joint = isinstance(policy.resupply, JointResupply)
+    if joint:
+        kinds = [plane.kind for plane in planes if plane.satellites > 0]
+        policy.resupply.check(list(dict.fromkeys(kinds)))
+    for index, plane in enumerate(planes):
+        if plane.satellites > 0:
+            check_orders(
+                policy.resupply_of(plane.kind),
+                index,
+                plane.satellites,
+                math.inf if joint else manifest.capacity(index),
+            )
+    deployment.parking = plan_parking(
+        {name: policy.resupply_of(name) for name in deployment.development},
+        planes,
+        deployment.capability,
+        shared=joint,
+    )
+
+
 @dataclass(frozen=True)
 class DeploymentSchedule:
     """
@@ -972,7 +1056,6 @@ class DeploymentSchedule:
         staged = {plane for stage in stages for plane in stage.planes}
         if len(staged) != sum(len(stage.planes) for stage in stages):
             raise ValueError("a plane is in several stages")
-        fleets = _get_fleets(layout, kind)
         check_transfers(transfers, policy, stages, capability)
         deployment = Deployment(
             schedule=self,
@@ -982,7 +1065,46 @@ class DeploymentSchedule:
             transfers=transfers,
             propellant=propellant,
         )
-        produced = []  # the planes that are not staged, in their order
+        fleets = _get_fleets(layout, kind)
+        produced = self._add_planes(deployment, fleets, staged, masses)
+        _check_stages(stages, deployment.planes)
+        if not produced:
+            raise ValueError("a deployment requires satellites (that are not staged)")
+        if transfers is not None:
+            _plan_transfers(deployment)
+        deployment.check_instruments()
+        if propellant is not None:
+            check_propellant(propellant, fleets, policy, transfers)
+        if policy.servicing is not None:
+            _plan_servicing(deployment)
+        if policy.respacings > 0:
+            deployment.spacing = PlaneSpacing(
+                policy, deployment.planes, capability, deployment.planner
+            )
+        # each type's planes produced on its line from the end of its development
+        manifest = _Manifest(deployment, deployment.production)
+        if policy.resupply is not None:
+            _plan_resupply(deployment, manifest)
+        deployment.launches.extend(manifest.deploy(produced, 0.0))
+        deployment.upcoming.extend(manifest.upcoming)
+        deployment.production.sort(key=lambda batch: batch.begin)
+        deployment.launches.sort(key=lambda launch: (launch.time, launch.plane))
+        return deployment
+
+    def _add_planes(
+        self,
+        deployment: Deployment,
+        fleets: Mapping[Any, Any],
+        staged: set[int],
+        masses: float | Mapping[Any, float] | None,
+    ) -> list[int]:
+        """
+        Adds the types of satellite to a deployment, from their layouts, with their
+        planes and spares: returns the planes that are produced first, as they are not
+        staged, in their order.
+        """
+        policy = deployment.policy
+        produced: list[int] = []
         for name, item in fleets.items():
             developed = float(_per_type(self.development_years, name, "development"))
             spares = policy.orbit_spares_of(name)
@@ -1005,83 +1127,4 @@ class DeploymentSchedule:
             if self.order is not None:
                 listed.sort(key=lambda item: self.order(item[0], item[1].values))
             produced.extend(index for index, _ in listed)
-        reconfigured = {plane for stage in stages for plane in stage.reconfigure}
-        unknown = sorted((staged | reconfigured) - set(range(len(deployment.planes))))
-        if unknown:
-            raise ValueError(
-                f"stages of planes that the layouts do not have: {unknown}"
-            )
-        for stage in stages:
-            kinds = {
-                deployment.planes[p].kind for p in stage.planes + stage.reconfigure
-            }
-            if stage.reconfigure and len(kinds) > 1:
-                raise ValueError(
-                    "a stage reconfigures planes of the type of its own planes"
-                )
-        if not produced:
-            raise ValueError("a deployment requires satellites (that are not staged)")
-        if transfers is not None:
-            if capability is None:
-                raise ValueError("transfers need the capability of the satellites")
-            deployment.planner = TransferPlanner(
-                transfers,
-                deployment.planes,
-                capability.satellites,
-                None if capability.period is None else capability.period[0],
-            )
-            if policy.restore and policy.drift_years is None:
-                # (also without spares planned, as a restoration may become one, so
-                # that whether a design is feasible does not depend on the failures
-                # that a simulation draws)
-                for index, plane in enumerate(deployment.planes):
-                    if plane.satellites > 0:
-                        deployment.planner.spare(index)
-        deployment.check_instruments()
-        if propellant is not None:
-            check_propellant(propellant, fleets, policy, transfers)
-        if policy.servicing is not None:
-            if policy.servicing.travel_years is None:
-                if capability is None:
-                    raise ValueError(
-                        "the travel of servicers needs the capability of the satellites"
-                    )
-                deployment.servicing = deployment.planner or TransferPlanner(
-                    MissionTransfers(),
-                    deployment.planes,
-                    capability.satellites,
-                    None if capability.period is None else capability.period[0],
-                )
-            check_servicing(
-                policy.servicing, propellant is not None, deployment.servicing
-            )
-        if policy.respacings > 0:
-            deployment.spacing = PlaneSpacing(
-                policy, deployment.planes, capability, deployment.planner
-            )
-        # each type's planes produced on its line from the end of its development
-        manifest = _Manifest(deployment, deployment.production)
-        if policy.resupply is not None:
-            joint = isinstance(policy.resupply, JointResupply)
-            if joint:
-                kinds = [p.kind for p in deployment.planes if p.satellites > 0]
-                policy.resupply.check(list(dict.fromkeys(kinds)))
-            for index, plane in enumerate(deployment.planes):
-                if plane.satellites > 0:
-                    check_orders(
-                        policy.resupply_of(plane.kind),
-                        index,
-                        plane.satellites,
-                        math.inf if joint else manifest.capacity(index),
-                    )
-            deployment.parking = plan_parking(
-                {name: policy.resupply_of(name) for name in fleets},
-                deployment.planes,
-                capability,
-                shared=joint,
-            )
-        deployment.launches.extend(manifest.deploy(produced, 0.0))
-        deployment.upcoming.extend(manifest.upcoming)
-        deployment.production.sort(key=lambda batch: batch.begin)
-        deployment.launches.sort(key=lambda launch: (launch.time, launch.plane))
-        return deployment
+        return produced
