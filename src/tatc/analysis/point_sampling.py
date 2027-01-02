@@ -235,7 +235,8 @@ def _find_hidden_minima(
     of a part that is positive but no greater than the larger change of the
     residual to its neighboring samples (which bounds how far the residual
     can dip between them) is refined by golden-section search between its
-    neighbors, stopping when a negative residual is found.
+    neighbors, stopping when a negative residual is found, or when the residual
+    cannot be negative by the same bound of its change, in the narrower bracket.
 
     Args:
         evaluate (Callable[[numpy.ndarray, numpy.ndarray], TimeRequest]): The
@@ -252,10 +253,10 @@ def _find_hidden_minima(
     """
     padded = np.pad(values, ((0, 0), (1, 1)), constant_values=np.inf)
     left, right = padded[:, :-2], padded[:, 2:]
-    change = np.maximum(
-        np.where(np.isfinite(left), left - values, 0),
-        np.where(np.isfinite(right), right - values, 0),
-    )
+    # (beyond the first and last samples, no change)
+    left_value = np.where(np.isfinite(left), left, values)
+    right_value = np.where(np.isfinite(right), right, values)
+    change = np.maximum(left_value, right_value) - values
     part, k = np.nonzero(
         (values > 0) & (values <= left) & (values <= right) & (values <= change)
     )
@@ -265,6 +266,7 @@ def _find_hidden_minima(
     count = samples.shape[1]
     lower = samples[part, np.maximum(k - 1, 0)]
     upper = samples[part, np.minimum(k + 1, count - 1)]
+    f_lower, f_upper = left_value[part, k], right_value[part, k]
     point = index[part]
     ratio = (np.sqrt(5) - 1) / 2
     c, d = upper - ratio * (upper - lower), lower + ratio * (upper - lower)
@@ -273,13 +275,18 @@ def _find_hidden_minima(
     found_time = np.where(f_c <= f_d, c, d)
     found_value = np.minimum(f_c, f_d)
     for _ in range(40):
-        active = (found_value > 0) & (upper - lower > 1e-3)
+        least = np.minimum(f_c, f_d)
+        # (the lesser interior point is `ratio` of the bracket from one of its ends)
+        change = (np.maximum(f_lower, f_upper) - least) / ratio
+        active = (found_value > 0) & (upper - lower > 1e-3) & (least <= change)
         if not np.any(active):
             break
         keep_left = f_c <= f_d
         # shrink each bracket toward its smaller interior value
         upper = np.where(active & keep_left, d, upper)
+        f_upper = np.where(active & keep_left, f_d, f_upper)
         lower = np.where(active & ~keep_left, c, lower)
+        f_lower = np.where(active & ~keep_left, f_c, f_lower)
         x = np.where(
             keep_left, upper - ratio * (upper - lower), lower + ratio * (upper - lower)
         )

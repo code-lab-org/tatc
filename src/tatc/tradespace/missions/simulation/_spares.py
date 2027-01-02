@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from ._levels import Levels
 from ._state import Craft, Destination, Part
 from ._storage import Storage
 
@@ -25,8 +26,7 @@ class Spares(Part):
     def __init__(self, simulation: Simulation):
         super().__init__(simulation)
         # the spares that wait in each plane, and since when, and their lives, if they age
-        self.counts = dict.fromkeys(range(len(self.deployment.planes)), 0)
-        self.since: dict[int, float] = {}
+        self.levels = Levels(len(self.deployment.planes), self.history.parked, None)
         self.storage: Storage | None = None
         if self.draws.seed is not None and self.model.ages_spares:
             self.storage = Storage(simulation)
@@ -207,7 +207,9 @@ class Spares(Part):
 
     def count_known(self, plane: int) -> int:
         """The spares in orbit of a plane, with those not yet known to have failed."""
-        return self.counts[plane] + self.count_unknown(self.simulation.planes[plane])
+        return self.levels.counts[plane] + self.count_unknown(
+            self.simulation.planes[plane]
+        )
 
     def store_parked(self, time: float, parking: int, count: int) -> None:
         """Spares are launched to a parking orbit."""
@@ -219,14 +221,8 @@ class Spares(Part):
 
     def park(self, time: float, plane: int, change: int) -> None:
         """Changes the spares that wait in a plane."""
-        if change == 0:
-            return
-        if self.counts[plane] > 0:
-            since = self.since[plane]
-            if time > since:
-                self.history.parked.append((since, time, self.counts[plane]))
-        self.counts[plane] += change
-        self.since[plane] = time
+        if change != 0:
+            self.levels.change(time, plane, change)
 
     def keep(self, time: float, plane: int, craft: Craft) -> None:
         """A satellite that arrives in a plane is not needed, and is a spare: a new one, or
@@ -239,13 +235,10 @@ class Spares(Part):
 
     def retire(self, time: float, plane: int) -> None:
         """The spares of a plane are no longer needed."""
-        if self.counts[plane] > 0:
-            self.park(time, plane, -self.counts[plane])
+        self.park(time, plane, -self.levels.counts[plane])
         if self.storage is not None:
             self.storage.retire(self.simulation.planes[plane])
 
     def finish(self) -> None:
         """Ends the mission."""
-        for plane, since in self.since.items():
-            if self.counts[plane] > 0:
-                self.history.parked.append((since, self.end, self.counts[plane]))
+        self.levels.finish(self.end)

@@ -8,6 +8,7 @@ the events, and the moves of each satellite that are worth the most together.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -17,10 +18,12 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from ...._core.events import get_event_times
 from ...._core.geometry import hash_geometries
 from ...._core.time import get_elapsed_time, to_utc_timestamp
 from ....analysis import collect_observations
 from ....schemas import Satellite
+from ...executors import _get_executor, count_workers
 
 ManeuverObjective = Literal["time", "events", "looks"]
 """What the maneuvers of satellites are chosen for (see `ManeuverPlanner`)."""
@@ -81,16 +84,13 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         distinct = ~pd.Series(self.hashes).duplicated().to_numpy()
         self.points = gpd.GeoSeries(frame.geometry[distinct], crs=4326)
         self.places = self.hashes[distinct]
-        onsets = self._get_seconds(events["onset"])
-        if np.isnan(onsets).any():
-            raise ValueError("every event requires an onset")
+        onsets, expires = (
+            self._get_seconds(times) for times in get_event_times(events)
+        )
+        if (expires < onsets).any():
+            raise ValueError("an event expires before its onset")
         horizon = self.horizon
-        expires = np.full(len(events), horizon)
-        if "expires" in events.columns:
-            given = self._get_seconds(events["expires"])
-            if (given < onsets).any():
-                raise ValueError("an event expires before its onset")
-            expires = np.where(np.isnan(given), horizon, given)
+        expires = np.where(np.isnan(expires), horizon, expires)
         # (an event that is over before the first decision, or begins after the
         # end, has no time)
         self.onsets = np.clip(onsets, 0, horizon)
@@ -216,12 +216,36 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         Adds a row of the atoms of observations between two times (see `get_atoms`),
         returning its index.
         """
-        atoms = self.get_atoms(observations, start, end, arrives)
+        return self.add_atoms(self.get_atoms(observations, start, end, arrives))
+
+    def add_atoms(self, atoms: np.ndarray) -> int:
+        """Adds a row of atoms, returning its index."""
         if len(atoms) == 0:
             return 0
         self._rows.append(atoms)
         self._matrix = None
         return len(self._rows) - 1
+
+    def find_atoms(
+        self, tasks: Sequence[tuple[Satellite, tuple[float, float]]], n_jobs: int = 1
+    ) -> list[np.ndarray]:
+        """
+        Gets the atoms that each of some satellites observes, between two times of its
+        own (seconds from the first decision), with a number of worker processes.
+        """
+        workers = count_workers(n_jobs, len(tasks))
+        if workers <= 1:
+            return _find_atoms(self, tasks)
+        # (without the rows, which workers do not need)
+        bare = copy.copy(self)
+        bare._rows, bare._matrix = self._rows[:1], None
+        size = math.ceil(len(tasks) / (4 * workers))
+        executor = _get_executor(workers)
+        found = [
+            executor.submit(_find_atoms, bare, tasks[first : first + size])
+            for first in range(0, len(tasks), size)
+        ]
+        return [atoms for future in found for atoms in future.result()]
 
     @property
     def matrix(self) -> Any:
@@ -257,6 +281,16 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
     def sum_by_event(self, values: np.ndarray) -> np.ndarray:
         """Sums the values of atoms by event."""
         return np.bincount(self.atom_events, values, minlength=len(self.hashes))
+
+
+def _find_atoms(
+    coverage: Coverage, tasks: Sequence[tuple[Satellite, tuple[float, float]]]
+) -> list[np.ndarray]:
+    """Gets the atoms of some satellites (see `Coverage.find_atoms`)."""
+    return [
+        coverage.get_atoms(coverage.observe([satellite], *period), *period)
+        for satellite, period in tasks
+    ]
 
 
 def keep_efficient(costs: np.ndarray, values: np.ndarray) -> np.ndarray:

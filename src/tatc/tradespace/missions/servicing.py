@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from ._counts import set_counts
 from .delays import Delay, check_delay
 
 if TYPE_CHECKING:
@@ -111,13 +112,8 @@ class ServicingPolicy:  # pylint: disable=too-many-instance-attributes
                 check_delay(getattr(self, name), name)
             elif name != "travel_years":
                 raise TypeError(f"{name} must be a number of years or a Delay")
-        for name, least in (("servicers", 1), ("max_services", 0)):
-            value = getattr(self, name)
-            if value is None:
-                continue
-            if value != int(value) or value < least:
-                raise ValueError(f"{name} must be an integer of at least {least}")
-            object.__setattr__(self, name, int(value))
+        set_counts(self, "servicers", least=1)
+        set_counts(self, "max_services", least=0)
         if not self.available_years >= 0:
             raise ValueError("available_years must not be negative")
         if self.servicer_delta_v is not None and not self.servicer_delta_v > 0:

@@ -16,6 +16,7 @@ from .._core.angles import wrap_degrees, wrap_half
 from .._core.time import check_aware, shift_time
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU
 from ..schemas.orbit import AllOrbits, GeneralPerturbationsOrbit
+from ..utils import true_anomaly_to_mean_anomaly
 from ._secular import get_active_elements, get_rates, propagate
 from ._transfer_plans import check_arguments
 from .transfers import OrbitManeuver, OrbitTransfer
@@ -49,16 +50,6 @@ def _get_crossing(
         for node, ahead in axes
     )
     return angle, first, last
-
-
-def _get_mean_anomaly(true_anomaly: float, eccentricity: float) -> float:
-    """Gets the mean anomaly (degrees) of a true anomaly (degrees)."""
-    half = math.radians(true_anomaly) / 2
-    eccentric = 2 * math.atan2(
-        math.sqrt(1 - eccentricity) * math.sin(half),
-        math.sqrt(1 + eccentricity) * math.cos(half),
-    )
-    return math.degrees(eccentric - eccentricity * math.sin(eccentric))
 
 
 def plan_plane_change(
@@ -138,7 +129,11 @@ def plan_plane_change(
             seconds = 0.0
             for _ in range(3):
                 perigee = before.arg_of_pericenter + rates.perigee * seconds
-                anomaly = _get_mean_anomaly(latitude - perigee, active.eccentricity)
+                anomaly = float(
+                    true_anomaly_to_mean_anomaly(
+                        latitude - perigee, active.eccentricity
+                    )
+                )
                 seconds = wrap_degrees(anomaly - before.mean_anomaly) / rates.anomaly
             return seconds
 

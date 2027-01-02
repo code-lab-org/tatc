@@ -17,6 +17,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from ._counts import set_counts
+
 
 class PlaneStock(NamedTuple):
     """The satellites of a plane, as far as is known."""
@@ -125,11 +127,7 @@ class ReorderRule:
     stop_years: float = 0.0
 
     def __post_init__(self):
-        for name in ("order", "reorder"):
-            value = getattr(self, name)
-            if value != int(value):
-                raise ValueError(f"{name} must be an integer, not {value}")
-            object.__setattr__(self, name, int(value))
+        set_counts(self, "order", "reorder")
         if self.order < 1:
             raise ValueError("the order quantity must be at least 1")
 
@@ -239,11 +237,7 @@ class OrderPolicy:
     def __post_init__(self):
         if not callable(self.rule):
             raise TypeError("rule must be a function of an OrderState")
-        for name in ("spares", "ground_spares"):
-            value = getattr(self, name)
-            if value != int(value) or value < 0:
-                raise ValueError(f"{name} must be a number of them, not {value}")
-            object.__setattr__(self, name, int(value))
+        set_counts(self, "spares", "ground_spares", least=0)
         if not self.launch_years >= 0:
             raise ValueError("launch_years must not be negative")
         if self.review_years is not None and not self.review_years > 0:

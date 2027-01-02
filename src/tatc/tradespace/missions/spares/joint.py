@@ -26,7 +26,8 @@ import pandas as pd
 from scipy.special import gammaln
 
 from ..cost import LaunchCost
-from ..resupply import JointSparesPolicy, SparesPolicy, fill_launch, to_counts
+from .._counts import to_counts
+from ..resupply import JointSparesPolicy, SparesPolicy, fill_launch
 from ._simulation import SparesSimulation, get_warmup
 from ._steady_state import (
     MeanStocks,
@@ -436,7 +437,7 @@ class _Constellation(SparesSimulation):
     def get_position(self, parking: int) -> int:
         """Gets the inventory position of a parking orbit (in orders of the planes)."""
         return int(
-            self.units[parking]
+            self.count_units(parking)
             - len(self.parking_waiting[parking])
             + self.parking_ordered[parking]
         )

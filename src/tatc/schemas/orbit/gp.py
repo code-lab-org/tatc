@@ -539,9 +539,11 @@ class GeneralPerturbationsOrbit(BaseModel):
         """
         if at_times is None:
             return 0
-        element_epochs = self._get_element_epochs_ns()
         at_time_array = utils.to_datetime64_ns(at_times)
         is_scalar = np.ndim(at_time_array) == 0
+        if len(self.elements) == 1:
+            return 0 if is_scalar else [0] * len(at_time_array)
+        element_epochs = self._get_element_epochs_ns()
         at_time_array = np.atleast_1d(at_time_array)
         indices = np.searchsorted(element_epochs, at_time_array, side="left")
         # select the preceding epoch when it is strictly closer than the

@@ -27,6 +27,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from .._core.events import get_event_times
 from .._core.geometry import hash_geometries
 from .._core.time import check_time_window, get_seconds
 from .._core.results import get_observation_times
@@ -207,8 +208,7 @@ def compute_event_responses(
             with a `time_column`, or the observations lack the
             `event_column`, or the events have a repeated label.
     """
-    if "onset" not in events.columns:
-        raise ValueError("events require an onset column")
+    onset, expires = get_event_times(events)
     if event_column is not None:
         if event_column not in observations.columns:
             raise ValueError(f"the observations have no column {event_column!r}")
@@ -218,19 +218,11 @@ def compute_event_responses(
     check_durations(crosslink_time=crosslink_time, buffer_time=buffer_time)
     if crosslinks is not None and downlinks is None:
         raise ValueError("crosslinks route data to downlinks: give the downlinks")
-    onset = _get_times(events["onset"])
-    if onset.isna().any():
-        raise ValueError("every event requires an onset")
     if uplinks is not None and downlinks is None and "downlinked" in observations:
         raise ValueError(
             "commanded observations may be taken later than observed: give the "
             + "downlinks for their deliveries, rather than their downlinked times"
         )
-    expires = (
-        _get_times(events["expires"])
-        if "expires" in events.columns
-        else pd.Series(pd.NaT, index=events.index, dtype="datetime64[ns, UTC]")
-    )
     platforms = uplinks is not None or downlinks is not None
     if as_intervals:
         times, ends = _get_intervals(observations, time_column)

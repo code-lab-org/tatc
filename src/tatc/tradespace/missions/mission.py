@@ -979,7 +979,10 @@ def _subset(
     """
     if "satellite" in observations.columns:
         satellites = observations["satellite"]
-        kept = satellites.isin(names)
+        if planned is None:
+            kept = satellites.isin(names)
+        else:
+            kept = ~satellites.isin(planned - names)
         if lost and "instrument" not in observations.columns:
             raise ValueError(
                 "satellites that lose instruments need observations with the names of "
@@ -987,8 +990,6 @@ def _subset(
             )
         for name, instruments in (lost or {}).items():
             kept &= (satellites != name) | ~observations["instrument"].isin(instruments)
-        if planned is not None:
-            kept |= ~satellites.isin(planned)
         return observations[kept]
     if planned is not None:
         return observations

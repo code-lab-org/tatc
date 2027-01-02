@@ -48,6 +48,16 @@ def _count_processors() -> int:
     return max(cpu_count(), 1)
 
 
+def count_workers(n_jobs: int, tasks: int) -> int:
+    """
+    Counts the worker processes for a number of tasks: `n_jobs`, or as many as there
+    are processors if -1, but no more than the tasks.
+    """
+    if n_jobs == 0 or n_jobs < -1:
+        raise ValueError("n_jobs must be positive or -1")
+    return min(_count_processors() if n_jobs == -1 else n_jobs, tasks)
+
+
 def _get_executor(n_jobs: int) -> Executor:
     """
     Gets an executor of `n_jobs` worker processes (from joblib's loky, which

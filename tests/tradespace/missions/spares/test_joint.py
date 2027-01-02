@@ -453,17 +453,17 @@ class TestSimulateJointSpares(unittest.TestCase):
                 configure(SUPPLY, chains=chains), POLICY, COSTS, LAUNCH, rng, 0.0
             )
             before = [
-                int(m.on_hand.sum() - m.waiting.sum() + m.parked.sum())
+                sum(m.on_hand) - sum(m.waiting) + sum(m.parked)
                 for m in simulation.members
             ]
             simulation.run(20.0)
             for start, member in zip(before, simulation.members):
-                coming = int(member.parking_ordered.sum()) * member.policy.order
+                coming = sum(member.parking_ordered) * member.policy.order
                 self.assertEqual(
                     start + member.launched - member.failures - member.spare_failures,
-                    member.on_hand.sum()
-                    - member.waiting.sum()
-                    + member.parked.sum()
+                    sum(member.on_hand)
+                    - sum(member.waiting)
+                    + sum(member.parked)
                     + member.drifting
                     + coming,
                 )

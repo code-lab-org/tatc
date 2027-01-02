@@ -15,6 +15,7 @@ from ..events import Launch
 from ..ordering import OrderPolicy, OrderState, PlaneOrder, PlaneStock
 from ..parking import Resupply
 from ..resupply import JointResupply, fill_launch
+from ._levels import Levels
 
 if TYPE_CHECKING:
     from ..deployment import Deployment
@@ -62,8 +63,7 @@ class Stocks:
             kinds.index(kind) if getattr(policy, "shared_ground", False) else plane
             for plane, (kind, policy) in enumerate(zip(kinds, self.policies))
         ]
-        self.ground = [0] * count
-        self.grounded = [self.begin] * count
+        self.ground = Levels(count, self.history.stored, self.begin)
         self.building: list[list[float]] = [[] for _ in range(count)]
         self.ready: set[int] = set()  # (planes that have not decided since any were)
         self.seeking = [0] * count
@@ -71,8 +71,7 @@ class Stocks:
         # them (by plane), and those that the parking orbit ordered from the ground; and
         # since when it has those on hand (`None` before its type is launched)
         self.parking = deployment.parking
-        self.parked = [0] * len(self.parking)
-        self.since: list[float | None] = [None] * len(self.parking)
+        self.parked = Levels(len(self.parking), self.history.parked, None)
         self.owed: list[deque[int]] = [deque() for _ in self.parking]
         self.coming = [0] * len(self.parking)
 
@@ -80,9 +79,9 @@ class Stocks:
 
     def start(self, time: float, parking: int) -> None:
         """A parking orbit orders its first spares, at the first launch of its type."""
-        if self.since[parking] is not None:
+        if self.parked.since[parking] is not None:
             return
-        self.since[parking] = time
+        self.parked.since[parking] = time
         if self.joint is None:
             self.order_parking(time, parking)
         else:  # (with those of other types launched at the same time)
@@ -93,7 +92,7 @@ class Stocks:
         of planes, and the first of a type starts its parking orbits."""
         for parking, item in enumerate(self.parking):
             times = [launch.time for launch in launches if launch.kind == item.kind]
-            if times and self.since[parking] is None:
+            if times and self.parked.since[parking] is None:
                 self.simulation.schedule(min(times), self.start, parking)
         for launch in launches:
             built = self.simulation.deployment.planes[launch.plane].satellites
@@ -139,7 +138,7 @@ class Stocks:
         others are found to have failed, in place of which it is then to order."""
         self._forget(plane)
         waiting = self.waiting[plane]
-        while waiting and self.simulation.spares.counts[plane] > 0:
+        while waiting and self.simulation.spares.levels.counts[plane] > 0:
             self.simulation.spares.use(time, plane, waiting.popleft()[0])
         # (those that failed are known as the plane needs them)
         return bool(waiting) and self.simulation.spares.discover(
@@ -149,6 +148,8 @@ class Stocks:
     def _forget(self, plane: int) -> None:
         """Positions that were restored otherwise, as by their planned replacement,
         no longer wait."""
+        if not self.waiting[plane]:
+            return
         self.waiting[plane] = deque(
             (position, failed)
             for position, failed in self.waiting[plane]
@@ -202,20 +203,15 @@ class Stocks:
         self.building[stock] = sorted([*self.building[stock], *[ready] * count])
         self.simulation.schedule(ready, self.stock, stock)
 
-    def _stock(self, time: float, stock: int, change: int) -> None:
-        """Changes the satellites of a stock on the ground."""
-        if self.ground[stock] > 0 and time > self.grounded[stock]:
-            self.history.stored.append((self.grounded[stock], time, self.ground[stock]))
-        self.ground[stock] += change
-        self.grounded[stock] = time
-
     def _collect(self, time: float, stock: int) -> None:
         """The satellites in production that are ready are on the ground."""
         building = self.building[stock]
+        if not building:
+            return
         count = sum(ready <= time for ready in building)
         if count > 0:
             del building[:count]
-            self._stock(time, stock, count)
+            self.ground.change(time, stock, count)
             self.ready.update(k for k, item in enumerate(self.stocks) if item == stock)
 
     def stock(self, time: float, stock: int) -> None:
@@ -275,21 +271,21 @@ class Stocks:
                     item.satellites - len(self.waiting[other]),
                     self.simulation.spares.count_known(other),
                     self.ordered[other],
-                    self.ground[self.stocks[other]]
+                    self.ground.counts[self.stocks[other]]
                     + len(self.building[self.stocks[other]]),
                     sharing and other in others and self._shares(plane, other),
                     self._times(time, self.expected[other]),
                 )
                 for other, item in enumerate(deployment.planes)
             ),
-            ground=self.ground[stock],
+            ground=self.ground.counts[stock],
             building=self._times(time, self.building[stock]),
         )
 
     @staticmethod
     def _times(time: float, later: Sequence[float]) -> tuple[float, ...]:
         """The time left until each of some later ones."""
-        return tuple(max(when - time, 0.0) for when in later)
+        return tuple(max(when - time, 0.0) for when in later) if later else ()
 
     def _decide(self, time: float, plane: int) -> None:
         """A plane orders as many spares as its rule decides."""
@@ -326,7 +322,7 @@ class Stocks:
             )
             if arrival is None:
                 return
-            self._stock(time, self.stocks[plane], -size)
+            self.ground.change(time, self.stocks[plane], -size)
             self.ordered[plane] += size
             self._await(plane, arrival, size)
             count -= size
@@ -385,7 +381,7 @@ class Stocks:
     def _can_fill(self, time: float, parking: int) -> bool:
         """Whether a parking orbit has the spares of an order of a plane. If not, those
         that failed are known, as it needs them."""
-        if self.parked[parking] >= self.parking[parking].policy.order:
+        if self.parked.counts[parking] >= self.parking[parking].policy.order:
             return True
         self.simulation.spares.discover(time, self.simulation.parking[parking])
         return False
@@ -430,7 +426,7 @@ class Stocks:
     def _position(self, parking: int) -> int:
         """The inventory position of a parking orbit: the orders of planes that its
         spares fill, with those not yet known to have failed."""
-        held = self.parked[parking] + self.simulation.spares.count_unknown(
+        held = self.parked.counts[parking] + self.simulation.spares.count_unknown(
             self.simulation.parking[parking]
         )
         orders = held // self.parking[parking].policy.order
@@ -460,7 +456,7 @@ class Stocks:
             parking
             for parking, item in enumerate(self.parking)
             if item.orbit == self.parking[last].orbit
-            and self.since[parking] is not None
+            and self.parked.since[parking] is not None
         ]
         items = [self.parking[parking] for parking in kinds]
         slots = [self.joint.slots_of(item.kind) for item in items]
@@ -500,7 +496,7 @@ class Stocks:
         self.keep(time, parking, count)
         self.simulation.spares.store_parked(time, parking, count)
         owed = self.owed[parking]
-        while owed and self.parked[parking] >= policy.order:
+        while owed and self.parked.counts[parking] >= policy.order:
             plane = owed.popleft()
             if plane not in self.simulation.retired:
                 self._send(time, parking, plane, self._wait(time, plane, parking))
@@ -514,17 +510,13 @@ class Stocks:
 
     def keep(self, time: float, parking: int, change: int) -> None:
         """Changes the spares on hand in a parking orbit."""
-        since, held = self.since[parking], self.parked[parking]
+        since, held = self.parked.since[parking], self.parked.counts[parking]
         if since is not None and time > since:
             self.history.stocks.append((since, time, parking, held))
-            if held > 0:
-                self.history.parked.append((since, time, held))
-        self.parked[parking] += change
-        self.since[parking] = time
+        self.parked.change(time, parking, change)
 
     def finish(self) -> None:
         """Ends the mission."""
-        for stock in range(len(self.ground)):
-            self._stock(self.end, stock, 0)
+        self.ground.finish(self.end)
         for parking in range(len(self.parking)):
             self.keep(self.end, parking, 0)
