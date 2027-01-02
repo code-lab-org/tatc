@@ -29,10 +29,10 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from ...hashing import digest
+from .._counts import set_counts
 from ..ordering import OrderPolicy, OrderState, PlaneOrder, PlaneStock
 from .replenishment import OrderTable, ReplenishmentModel, solve_orders
-from .stocking import place_arrivals
+from .stocking import METRICS, PolicyTable, place_arrivals
 
 _PRICES = (0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
 """The costs of a satellite waited for of which to try each, relative to the cost of a
@@ -40,11 +40,10 @@ satellite missing for the same time."""
 _ROUNDS = 4  # (the chances of satellites on the ground, each from the policy before)
 _TRIALS = 1000  # (the most simulations of each policy compared)
 _NEVER = -(10**6)  # (a target at which none are bought)
-_METRICS = ("cost", "satellites", "launches", "missing", "spares", "ground")
 
 
-@dataclass(frozen=True)
-class SharedTable:
+@dataclass(frozen=True, eq=False, repr=False)
+class SharedTable(PolicyTable):
     """
     The rule of a policy of planes that share the satellites on the ground (see
     `OrderPolicy.shared_ground`): tables of what each launches, and of how many
@@ -70,33 +69,6 @@ class SharedTable:
     max_order: int | None = None
     """int | None: The most satellites that a plane buys at a review, or `None` for
     any."""
-
-    def _key(self) -> tuple:
-        """What tables are compared by: with all of their numbers, whatever the types of
-        their arrays."""
-        tables = (self.launches, self.targets)
-        hashes = (
-            digest(np.ascontiguousarray(table, dtype=np.int32).tobytes(), 16)
-            for table in tables
-        )
-        years = float(self.review_years)
-        return self.satellites, years, self.max_order, self.launches.shape, *hashes
-
-    def __repr__(self) -> str:
-        satellites, years, most, shape, launches, targets = self._key()
-        return (
-            f"SharedTable(satellites={satellites}, review_years={years}, "
-            + f"max_order={most}, shape={shape}, launches={launches}, "
-            + f"targets={targets})"
-        )
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, SharedTable):
-            return NotImplemented
-        return self._key() == other._key()
-
-    def __hash__(self) -> int:
-        return hash(self._key())
 
     def _get_launches(self, review: int, stock: PlaneStock) -> tuple[int, np.ndarray]:
         """Gets the satellites of a plane, in orbit and on the way, and how many it
@@ -124,17 +96,12 @@ class SharedTable:
             ValueError: If the plane has another number of satellites than the table, or
                 does not share those on the ground.
         """
-        if state.satellites != self.satellites:
-            raise ValueError(
-                f"the orders are for planes of {self.satellites} satellites, not "
-                + f"{state.satellites} (see ReplenishmentModel.satellites)"
-            )
+        left = self.count_reviews(state)
         if not any(stock.shared for stock in state.planes):
             raise ValueError(
                 "the orders are for planes that share the satellites on the ground (see "
                 + "OrderPolicy.shared_ground)"
             )
-        left = math.ceil(state.remaining / self.review_years - 1e-6)
         if left < 1:
             return PlaneOrder()
         review = max(len(self.targets) - left, 0)
@@ -200,7 +167,7 @@ class SharedPlan:
                 and the `launches` after the start, and the mean satellites `missing`,
                 `spares` in orbit, and on the `ground`
         """
-        return dict(zip(_METRICS, self.results))
+        return dict(zip(METRICS, self.results))
 
     def policy(self) -> OrderPolicy:
         """
@@ -271,9 +238,7 @@ class SharedStockModel:
     planes: int
 
     def __post_init__(self):
-        if self.planes != int(self.planes) or self.planes < 1:
-            raise ValueError(f"planes must be a number of them, not {self.planes}")
-        object.__setattr__(self, "planes", int(self.planes))
+        set_counts(self, "planes", least=1)
         if self.plane.flight >= self.plane.lead:
             raise ValueError(
                 "satellites on the ground need a lead time longer than that of their "
@@ -468,7 +433,7 @@ class _Search:
         coming = [np.zeros_like(level) for _ in range(max(self.flight - 1, 0))]
         held = np.full(runs, ground)
         building = [np.zeros_like(held) for _ in range(self.production - 1)]
-        found = np.zeros((len(_METRICS), runs))
+        found = np.zeros((len(METRICS), runs))
         found[0] = cost * (count * spares + ground)
         supply = np.zeros((self.periods, self.sizes))
         wanted = np.zeros((self.periods, runs), dtype=int)

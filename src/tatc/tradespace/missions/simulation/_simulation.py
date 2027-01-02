@@ -357,7 +357,7 @@ class Simulation:
             and slot.worn is None
             and self.services.awaits(slot.craft)
         )
-        if self.spares.counts[plane] > 0:
+        if self.spares.levels.counts[plane] > 0:
             self.spares.use(time, plane, position)
             # (one that is serviced becomes a spare)
             if self.policy.replenish and not serviced:
@@ -566,9 +566,20 @@ class Simulation:
     def next_due(self, time: float) -> float | None:
         """When the last event before reviews at a time is due, if any is left but for
         the rounding of its time (see `Stocks.review`)."""
-        # (those of rank 1, such as the reviews of other planes, do not count)
-        due = [at for (at, rank, _), *_ in self.events if rank < 1]
-        return max((at for at in due if at <= time + _TOLERANCE), default=None)
+        # (those of rank 1, such as the reviews of other planes, do not count; those
+        # after an event of a heap, at twice its index and one or two, are no sooner)
+        last, indices = None, [0]
+        while indices:
+            index = indices.pop()
+            if index >= len(self.events):
+                continue
+            (at, rank, _), *_ = self.events[index]
+            if at > time + _TOLERANCE:
+                continue
+            if rank < 1 and (last is None or at > last):
+                last = at
+            indices += (2 * index + 1, 2 * index + 2)
+        return last
 
     def on_settle(
         self,

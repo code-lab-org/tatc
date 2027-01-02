@@ -41,20 +41,21 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
         # the planes: spares on hand, failures waiting, spares ordered
         size = chain.planes
         position = policy.reorder + rng.integers(1, policy.order + 1, size)
-        self.on_hand = np.maximum(position, 0)
-        self.waiting = np.maximum(-position, 0)
-        self.ordered = np.zeros(size, dtype=int)
+        self.on_hand: list[int] = np.maximum(position, 0).tolist()
+        self.waiting: list[int] = np.maximum(-position, 0).tolist()
+        self.ordered = [0] * size
         self.plane_angles = 2 * math.pi * np.arange(size) / size
         # the parking orbits: spares on hand, orders of the planes waiting, orders
         count = policy.parking_orbits
         self.transfers = get_parking_transfers(chain, policy) if count else None
-        self.parked = policy.order * (
-            policy.parking_reorder + rng.integers(1, policy.parking_order + 1, count)
+        position = policy.parking_reorder + rng.integers(
+            1, policy.parking_order + 1, count
         )
+        self.parked: list[int] = (policy.order * position).tolist()
         self.parking_waiting: list[deque[tuple[int, float]]] = [
             deque() for _ in range(count)
         ]
-        self.parking_ordered = np.zeros(count, dtype=int)
+        self.parking_ordered = [0] * count
         # the orders of each plane that wait for a parking orbit in line with it, and
         # whether one was before (if the parking orbits do not reserve spares)
         self.seeking: list[deque[tuple[float, bool]]] = [deque() for _ in range(size)]
@@ -92,18 +93,18 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
         """Advances the time, accumulating the stocks from the start."""
         elapsed = time - max(self.time, self.start)
         if elapsed > 0:
-            self.plane_area += self.on_hand.sum() * elapsed
-            self.parking_area += self.parked.sum() * elapsed
+            self.plane_area += sum(self.on_hand) * elapsed
+            self.parking_area += sum(self.parked) * elapsed
             self.drifting_area += self.drifting * elapsed
-            self.waiting_area += self.waiting.sum() * elapsed
-            self.empty_area += np.count_nonzero(self.units == 0) * elapsed
+            self.waiting_area += sum(self.waiting) * elapsed
+            order = self.policy.order
+            self.empty_area += sum(held < order for held in self.parked) * elapsed
             self.repairing_area += self.repairing * elapsed
         self.time = time
 
-    @property
-    def units(self) -> np.ndarray:
-        """numpy.ndarray: The orders of the planes that each parking orbit can fill."""
-        return self.parked // self.policy.order
+    def count_units(self, parking: int) -> int:
+        """Counts the orders of the planes that a parking orbit can fill."""
+        return self.parked[parking] // self.policy.order
 
     @property
     def counting(self) -> bool:
@@ -158,10 +159,10 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
                 continue
             drifts = self.get_drifts(plane)
             first = int(np.argmin(drifts))
-            stocked = np.flatnonzero(self.units > 0)
+            stocked = np.flatnonzero(np.array(self.parked) >= policy.order)
             if self.counting:
                 self.requests += 1
-                self.parking_filled += bool(self.units[first] > 0)
+                self.parking_filled += self.count_units(first) > 0
             if stocked.size:
                 parking = int(stocked[np.argmin(drifts[stocked])])
                 self.transfer(plane, parking, self.time, drifts[parking])
@@ -185,8 +186,9 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
         if self.counting:
             first = [k for k, (_, seen) in enumerate(waiting) if not seen]
             self.requests += len(first)
-            self.parking_filled += sum(k < self.units[parking] for k in first)
-        while waiting and self.units[parking] > 0:
+            units = self.count_units(parking)
+            self.parking_filled += sum(k < units for k in first)
+        while waiting and self.count_units(parking) > 0:
             self.transfer(plane, parking, waiting.popleft()[0], 0.0)
         self.seeking[plane] = deque((ordered, True) for ordered, _ in waiting)
         if waiting:
@@ -197,7 +199,7 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
         """Orders spares for a parking orbit while its position is at its reorder point."""
         policy = self.policy
         while (
-            self.units[parking]
+            self.count_units(parking)
             - len(self.parking_waiting[parking])
             + self.parking_ordered[parking]
             <= policy.parking_reorder
@@ -212,7 +214,7 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
             return
         if self.counting:
             self.failures += 1
-            self.filled += bool(self.on_hand[plane] > 0)
+            self.filled += self.on_hand[plane] > 0
         if self.servicing is not None:
             self.repair(plane)
         if self.on_hand[plane] > 0:
@@ -225,7 +227,7 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
         """Fails a random spare in orbit, in place of which others are ordered."""
         self.spare_failures += self.counting
         index = int(self.rng.integers(self.in_orbit))
-        if index < self.on_hand.sum():
+        if index < sum(self.on_hand):
             plane = int(np.searchsorted(np.cumsum(self.on_hand), index, "right"))
             self.on_hand[plane] -= 1
             if self.servicing is not None:
@@ -233,15 +235,15 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
                 del spares[int(self.rng.integers(len(spares)))]
             self.order_plane(plane)
             return
-        index -= self.on_hand.sum()
-        if index < self.parked.sum():
+        index -= sum(self.on_hand)
+        if index < sum(self.parked):
             parking = int(np.searchsorted(np.cumsum(self.parked), index, "right"))
             self.parked[parking] -= 1
             self.order_parking(parking)
             return
         # (on the way to a plane, before its transfer)
         orders = list(self.sent.values())
-        index -= self.parked.sum()
+        index -= sum(self.parked)
         order = orders[
             int(np.searchsorted(np.cumsum([n for _, n in orders]), index, "right"))
         ]
@@ -254,7 +256,7 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
     @property
     def in_orbit(self) -> int:
         """int: The spares in orbit."""
-        return int(self.on_hand.sum() + self.parked.sum()) + self.drifting
+        return sum(self.on_hand) + sum(self.parked) + self.drifting
 
     def draw(self, value: float | Delay) -> float:
         """Draws a time of the servicing of a satellite."""
@@ -311,7 +313,7 @@ class SparesSimulation:  # pylint: disable=too-many-instance-attributes
         self.parking_ordered[parking] -= orders
         self.parked[parking] += orders * self.policy.order
         waiting = self.parking_waiting[parking]
-        while waiting and self.units[parking] > 0:
+        while waiting and self.count_units(parking) > 0:
             plane, ordered = waiting.popleft()
             self.transfer(plane, parking, ordered)
 

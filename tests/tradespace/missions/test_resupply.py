@@ -856,7 +856,7 @@ class TestJoint(unittest.TestCase):
             above.extend(
                 stocks._position(k) > level
                 for k, level in enumerate(levels)
-                if stocks.since[k] is not None
+                if stocks.parked.since[k] is not None
             )
             before = list(stocks.coming)
             (orbit,) = stocks.simulation.parking[:1]

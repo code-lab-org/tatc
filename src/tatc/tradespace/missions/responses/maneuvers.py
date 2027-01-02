@@ -41,6 +41,7 @@ from ....sizing import (
     plan_plane_change,
     plan_transfer,
 )
+from ...executors import count_workers
 from ._maneuver_search import (
     TOLERANCE,
     Coverage,
@@ -349,6 +350,9 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             is counted.
         instrument_index (int | None): The instrument that observes, or `None` for
             all of each satellite.
+        n_jobs (int): The number of worker processes that observe the moves (1 for this
+            process, -1 for as many as there are processors), which need joblib. Those
+            of satellites that are at once at their places (`instant`) are few.
 
     Raises:
         OrbitError: If an orbit is not near-circular, has decayed by the first
@@ -414,6 +418,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
         min_elevation_angle: float = 0.0,
         time_step: timedelta = timedelta(seconds=10),
         instrument_index: int | None = 0,
+        n_jobs: int = 1,
     ):
         self.satellites = (
             [satellites] if isinstance(satellites, Satellite) else list(satellites)
@@ -423,8 +428,6 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             raise ValueError("at least one satellite is required")
         if len(set(names)) < len(names):
             raise ValueError("the names of satellites must be distinct")
-        if "onset" not in events.columns:
-            raise ValueError("events require an onset column")
         if objective not in ("time", "events", "looks"):
             raise ValueError("the objective must be 'time', 'events', or 'looks'")
         if phases < 1:
@@ -445,6 +448,8 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
         self.events = events
         self.instant = instant
         self.min_altitude = min_altitude
+        count_workers(n_jobs, 1)  # (raises if it is invalid)
+        self.n_jobs = n_jobs
         self._deadlines = [
             shift_time(time, length if move_time is None else move_time)
             for time, length in zip(self.times, lengths)
@@ -514,10 +519,11 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             raise ValueError("delta_v must be zero or positive")
         if restarts < 0:
             raise ValueError("restarts must be zero or positive")
-        layers = [
-            self._get_jumps(k) if self.instant else self._get_moves(k, budget)
-            for k, budget in enumerate(budgets)
-        ]
+        layers = (
+            [self._get_jumps(k) for k in range(len(names))]
+            if self.instant
+            else self._get_moves(budgets)
+        )
         stay = [[0] * (len(self.times) - 1) for _ in names]
         chosen = self._follow(stay)
         # (in full, from the orbits followed one after another)
@@ -589,24 +595,49 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
                 corrected[-1].append(Layer(layer.costs, rows))
         return corrected
 
-    def _get_moves(self, index: int, budget: float) -> list[Layer]:
+    def _get_moves(self, budgets: list[float]) -> list[list[Layer]]:
         """
-        Gets the moves of a satellite between places that it can reach within a
+        Gets the moves of each satellite between places that it can reach within its
         delta-v, and plans and observes those not yet known.
         """
+        layers = []
+        found: list[tuple[int, int, int, int]] = []
+        tasks: list[tuple[Satellite, tuple[float, float]]] = []
+        for index, budget in enumerate(budgets):
+            moves, orbits = self._plan_moves(index, budget)
+            layers.append(moves)
+            for (decision, *move), orbit in orbits.items():
+                found.append((index, decision, *move))
+                tasks.append(
+                    (self._places[index].at(orbit), self._get_period(decision))
+                )
+        for (index, *move), atoms in zip(
+            found, self._coverage.find_atoms(tasks, self.n_jobs)
+        ):
+            self._rows[index][tuple(move)] = self._coverage.add_atoms(atoms)
+        return layers
+
+    def _plan_moves(
+        self, index: int, budget: float
+    ) -> tuple[list[Layer], dict[tuple[int, int, int], Any]]:
+        """
+        Plans the moves of a satellite (see `_get_moves`), returning them and the orbits
+        after those whose observations are not yet known, by decision and places.
+        """
         places = self._places[index]
+        orbits: dict[tuple[int, int, int], Any] = {}
         spent = np.full(len(places), np.inf)
         spent[0] = 0.0
         layers = []
         for k, (start, deadline) in enumerate(zip(self.times, self._deadlines)):
             costs, rows = self._costs[index][k], self._rows[index][k]
-            period = self._get_period(k)
+            planned = rows >= 0
             reached = np.isfinite(spent) & (spent <= budget + TOLERANCE)
             for source in np.flatnonzero(reached):
                 left = budget + TOLERANCE - spent[source]
                 for target in range(len(places)):
                     cost = costs[source, target]
-                    if rows[source, target] >= 0 or cost > left or np.isinf(cost):
+                    if planned[source, target] or cost > left or np.isinf(cost):
                         continue
                     orbit = places.get_orbit(source)
                     if source == target:
@@ -619,13 +650,12 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
                         if move is None or move.delta_v > left:
                             continue
                         orbit = move.orbit
-                    rows[source, target] = self._coverage.add(
-                        self._coverage.observe([places.at(orbit)], *period), *period
-                    )
-            known = np.where(rows >= 0, costs, np.inf)
+                    planned[source, target] = True
+                    orbits[k, int(source), target] = orbit
+            known = np.where(planned, costs, np.inf)
             layers.append(Layer(known, rows))
             spent = (spent[:, None] + known).min(axis=0)
-        return layers
+        return layers, orbits
 
     def _get_jumps(self, index: int) -> list[Layer]:
         """

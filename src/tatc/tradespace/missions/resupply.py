@@ -13,22 +13,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ..nodes import Infeasible
+from ._counts import set_counts, to_counts
 from .ordering import OrderPolicy
-
-
-def set_counts(instance: Any, *names: str) -> None:
-    """
-    Sets the fields of counts of a frozen dataclass to integers, as of the
-    values of a design (which may be floats).
-
-    Raises:
-        ValueError: if a count is not an integer.
-    """
-    for name in names:
-        value = getattr(instance, name)
-        if value != int(value):
-            raise ValueError(f"{name} must be an integer, not {value}")
-        object.__setattr__(instance, name, int(value))
 
 
 @dataclass(frozen=True)
@@ -116,13 +102,6 @@ class SparesPolicy:
     def launch_size(self) -> int:
         """int: The satellites of each launch from the ground."""
         return self.order * (self.parking_order if self.parking_orbits else 1)
-
-
-def to_counts(name: str, values: Sequence[Any]) -> tuple[int, ...]:
-    """Gets whole numbers from values, one for each constellation."""
-    if any(value != int(value) for value in values):
-        raise ValueError(f"{name} must be whole numbers")
-    return tuple(int(value) for value in values)
 
 
 @dataclass(frozen=True)

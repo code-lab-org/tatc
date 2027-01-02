@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 from shapely import geometry as geo
 
+from ...._core.events import get_event_times
 from ...._core.time import shift_time
 from ....analysis import collect_observations, compute_event_responses
 from ....constants import EARTH_MEAN_RADIUS
@@ -30,7 +31,7 @@ from ....sizing import Flyover, LaunchPlan, get_mean_elements
 from ....sizing._ground_passes import SolarLimits
 from ....sizing.flyovers import search_flyovers
 from ....sizing.launches import find_launches, select_inclinations
-from ...executors import _count_processors, _get_executor
+from ...executors import _get_executor, count_workers
 from ._views import View, get_views, release_orbit
 
 _MARGIN_M = 10e3
@@ -293,25 +294,19 @@ _RESULT_COLUMNS = (
 
 def _list_events(events: gpd.GeoDataFrame, horizon: timedelta) -> list[_Event]:
     """Lists the events, each with the period in which it may be observed."""
-    if "onset" not in events.columns:
-        raise ValueError("events require an onset column")
+    onsets, expires = get_event_times(events)
     if not events.index.is_unique:
         raise ValueError("the labels of the events must differ")
     taken = [name for name in _RESULT_COLUMNS if name in events.columns]
     if taken:
         raise ValueError(f"the events have columns of the result: {taken}")
     places = events.geometry if events.crs is None else events.geometry.to_crs(4326)
-    onsets = pd.to_datetime(events["onset"], utc=True)
     ends = onsets + horizon
-    if "expires" in events.columns:
-        expires = pd.to_datetime(events["expires"], utc=True)
-        ends = ends.where(expires.isna() | (expires > ends), expires)
+    ends = ends.where(expires.isna() | (expires > ends), expires)
     listed = []
     for label, place, onset, end in zip(events.index, places, onsets, ends):
         if not isinstance(place, geo.Point) or place.is_empty:
             raise ValueError("the places of events must be points")
-        if pd.isna(onset):
-            raise ValueError("every event requires an onset")
         if end <= onset:
             raise ValueError("an event expires before its onset")
         listed.append(
@@ -930,12 +925,10 @@ def compare_responses(
         raise ValueError("give at least one event and one option")
     if horizon <= timedelta(0):
         raise ValueError("the horizon must be positive")
-    if n_jobs == 0 or n_jobs < -1:
-        raise ValueError("n_jobs must be positive or -1")
+    workers = count_workers(n_jobs, len(events))
     listed = _list_events(events, horizon)
     options = dict(options)
     how = (instrument_index, min_elevation_angle, as_intervals)
-    workers = min(_count_processors() if n_jobs == -1 else n_jobs, len(listed))
     if workers == 1:
         parts = [_respond(listed, options, *how)]
     else:

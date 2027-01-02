@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from functools import cache
 from typing import NamedTuple
 
 import numpy as np
+from scipy.special import gammainc  # pylint: disable=no-name-in-module
 
 from ..delays import Delay
 from ..resupply import SparesPolicy
@@ -25,17 +27,30 @@ _QUADRATURE = 48
 """int: The nodes of the quadratures over lead times."""
 
 
-def get_shortage(reorder: int, mean: np.ndarray) -> np.ndarray:
+@cache
+def _get_nodes(name: str) -> tuple[np.ndarray, np.ndarray]:
+    """Gets the nodes and weights of a quadrature, by the name of its polynomials."""
+    polynomials = {
+        "laguerre": np.polynomial.laguerre.laggauss,
+        "legendre": np.polynomial.legendre.leggauss,
+    }
+    nodes, weights = polynomials[name](_QUADRATURE)
+    nodes.flags.writeable = weights.flags.writeable = False
+    return nodes, weights
+
+
+def _get_chance(demand: np.ndarray, mean: np.ndarray) -> np.ndarray:
+    """Gets the probability that Poisson demands of means are at least a demand."""
+    return np.where(demand > 0, gammainc(np.maximum(demand, 1), mean), 1.0)
+
+
+def get_shortage(reorder: int | np.ndarray, mean: np.ndarray) -> np.ndarray:
     """
     Gets the expected shortage of Poisson demands of means over a reorder
     point: the expectation of the demand beyond it (Eq. 5 of the study).
     """
-    k = np.arange(reorder + 1)[:, None]
-    factorials = np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, reorder + 1)))])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        powers = np.where(k == 0, 0.0, k * np.log(mean[None, :]))
-    below = np.exp(powers - mean[None, :] - factorials[:, None])  # Poisson
-    return mean - reorder + ((reorder - k) * below).sum(axis=0)
+    reorder = np.asarray(reorder)
+    return mean * _get_chance(reorder, mean) - reorder * _get_chance(reorder + 1, mean)
 
 
 def _get_repaired_echelon(
@@ -90,16 +105,10 @@ def _get_backorders(
     `order` numbers above the reorder point.
     """
     mean = rate * times
-    waiting = empty = 0.0
-    for position in range(reorder + 1, reorder + order + 1):
-        if position <= 0:
-            waiting += float(weights @ mean) - position
-            empty += 1.0
-        else:
-            shortage = get_shortage(position, mean)
-            waiting += float(weights @ shortage)
-            # (the demands reach the position: one less has that much more beyond it)
-            empty += float(weights @ (get_shortage(position - 1, mean) - shortage))
+    positions = np.arange(reorder + 1, reorder + order + 1)[:, None]
+    shortages = get_shortage(np.maximum(positions, 0), mean) - np.minimum(positions, 0)
+    waiting = float((shortages @ weights).sum())
+    empty = float((_get_chance(positions, mean) @ weights).sum())
     return max(waiting / order, 0.0), min(max(empty / order, 0.0), 1.0)
 
 
@@ -108,7 +117,7 @@ def get_ground_times(chain: SupplyChain) -> tuple[np.ndarray, np.ndarray]:
     Gets the nodes and weights of a quadrature over the lead times of a
     launch from the ground: a procurement time and an exponential wait.
     """
-    nodes, weights = np.polynomial.laguerre.laggauss(_QUADRATURE)
+    nodes, weights = _get_nodes("laguerre")
     return chain.procurement_years + chain.launch_wait_years * nodes, weights
 
 
@@ -166,7 +175,7 @@ def get_parking_times(
     shares = available * (1 - available) ** (i - 1)
     shares = shares / shares.sum() if shares.sum() > 0 else np.full(count, 1 / count)
     spacing = transfers.cycle / count
-    nodes, weights = np.polynomial.legendre.leggauss(_QUADRATURE)
+    nodes, weights = _get_nodes("legendre")
     times = transfers.flight + spacing * (i[:, None] - 1 + (nodes + 1) / 2)
     return times.ravel(), (shares[:, None] * weights / 2).ravel()
 

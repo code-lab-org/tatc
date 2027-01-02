@@ -10,36 +10,76 @@ the ground (`max_ground`).
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, fields
+from typing import Any
 
 import numpy as np
 
 from ...hashing import digest
 from ..ordering import OrderState, PlaneOrder
 
-MOST_STATES = 20_000_000
+_MOST_STATES = 20_000_000
 """int: The most numbers of a step of a dynamic program."""
 
+METRICS = ("cost", "satellites", "launches", "missing", "spares", "ground")
+"""tuple[str, ...]: The measures of the results of a policy."""
 
-def check_size(states: int, launches: int, periods: int, measures: int) -> None:
+
+def check_size(
+    states: int, sizes: int, periods: int, measures: int, tables: int = 1
+) -> None:
     """
-    Checks that a problem is small enough to solve (see `solve_stocks`).
+    Checks that a problem is small enough to solve (see `solve_orders` and
+    `solve_stocks`), before any array of its states is made.
 
     Args:
         states (int): Its states at a review.
-        launches (int): The numbers of satellites that may be launched, and of none.
+        sizes (int): The numbers of satellites that may be ordered (or launched), and of
+            none.
         periods (int): The number of reviews.
         measures (int): The measures of its costs.
+        tables (int): The tables of decisions found.
 
     Raises:
         ValueError: If it is not.
     """
-    if states * launches * max(measures, periods / 2) > MOST_STATES:
+    if states * sizes * max(measures, periods * tables / 4) > _MOST_STATES:
         raise ValueError(
-            f"{states:,} states of {launches} launches are too many: use longer "
-            + "periods between reviews, or smaller stocks"
+            f"{states:,} states of {sizes} orders are too many: use longer "
+            + "periods between reviews, or smaller orders or stocks"
         )
+
+
+def get_steps(
+    transitions: np.ndarray,
+    period_costs: np.ndarray,
+    discount: np.ndarray,
+    sizes: int,
+    arrivals: np.ndarray | None,
+) -> tuple[Callable[[np.ndarray], np.ndarray], Callable[[np.ndarray], np.ndarray]]:
+    """
+    Gets the two steps of the values of a stock from one review to the one before, of
+    arrays by measure, level, and the rest of the state (see `solve_orders`): `receive`,
+    the values by level and number of satellites that arrive, and `pass_period`, the
+    costs of a period and of the values after it.
+    """
+    count, levels = period_costs.shape
+    raised = np.minimum(np.arange(levels)[:, None] + np.arange(sizes), levels - 1)
+    chances = None if arrivals is None else np.asarray(arrivals).T
+
+    def receive(values: np.ndarray) -> np.ndarray:
+        found = np.moveaxis(values[:, raised], 2, -1)  # (the arrival last)
+        if chances is not None:
+            found = found @ chances
+        return np.moveaxis(found, -1, 2)
+
+    def pass_period(values: np.ndarray) -> np.ndarray:
+        later = np.moveaxis(np.tensordot(transitions, values, axes=(1, 1)), 0, 1)
+        spent = period_costs.reshape(count, levels, *[1] * (values.ndim - 2))
+        return spent + discount.reshape(count, *[1] * (values.ndim - 1)) * later
+
+    return receive, pass_period
 
 
 def place_arrivals(
@@ -76,8 +116,56 @@ def place_arrivals(
     return slots, others
 
 
-@dataclass(frozen=True)
-class StockTable:
+class PolicyTable:
+    """
+    A rule of an `OrderPolicy` as tables by the state of a plane: a frozen dataclass,
+    compared by all of the numbers of its arrays, whatever their types.
+    """
+
+    satellites: int
+    review_years: float
+
+    def _key(self) -> tuple[tuple[str, Any], ...]:
+        """The names and values by which tables are compared."""
+        key: list[tuple[str, Any]] = []
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if isinstance(value, np.ndarray):
+                numbers = np.ascontiguousarray(value, dtype=np.int32).tobytes()
+                value = (*value.shape, digest(numbers, 16))
+            key.append((item.name, value))
+        return tuple(key)
+
+    def __repr__(self) -> str:
+        # (with a hash of all numbers, which identifies the policy in a design)
+        values = ", ".join(f"{name}={value!r}" for name, value in self._key())
+        return f"{type(self).__name__}({values})"
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
+    def count_reviews(self, state: OrderState) -> int:
+        """
+        Counts the reviews left at the state of a plane, and this one.
+
+        Raises:
+            ValueError: If the plane has another number of satellites than the tables.
+        """
+        if state.satellites != self.satellites:
+            raise ValueError(
+                f"the orders are for planes of {self.satellites} satellites, not "
+                + f"{state.satellites} (see ReplenishmentModel.satellites)"
+            )
+        return math.ceil(state.remaining / self.review_years - 1e-6)
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class StockTable(PolicyTable):
     """
     The rule of a policy that launches satellites from the ground and buys others, by the
     state of a plane (see `OrderPolicy.rule`): two tables by time left, satellites in
@@ -102,34 +190,6 @@ class StockTable:
     flight: int = 1
     """int: The reviews from a launch decided to its arrival."""
 
-    def _key(self) -> tuple:
-        """What tables are compared by: with all of their numbers, whatever the types of
-        their arrays."""
-        tables = (self.launches, self.purchases)
-        hashes = (
-            digest(np.ascontiguousarray(table, dtype=np.int32).tobytes(), 16)
-            for table in tables
-        )
-        shapes = (table.shape for table in tables)
-        years = float(self.review_years)
-        return self.satellites, years, self.flight, *shapes, *hashes
-
-    def __repr__(self) -> str:
-        satellites, years, flight, shape, _, launches, purchases = self._key()
-        return (
-            f"StockTable(satellites={satellites}, review_years={years}, "
-            + f"flight={flight}, shape={shape}, launches={launches}, "
-            + f"purchases={purchases})"
-        )
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, StockTable):
-            return NotImplemented
-        return self._key() == other._key()
-
-    def __hash__(self) -> int:
-        return hash(self._key())
-
     def __call__(self, state: OrderState) -> PlaneOrder:
         """
         Gets how many satellites to launch and to buy.
@@ -143,13 +203,8 @@ class StockTable:
         Raises:
             ValueError: If the plane has another number of satellites than the tables.
         """
-        if state.satellites != self.satellites:
-            raise ValueError(
-                f"the orders are for planes of {self.satellites} satellites, not "
-                + f"{state.satellites} (see ReplenishmentModel.satellites)"
-            )
+        left = self.count_reviews(state)
         reviews, levels, *sizes = self.launches.shape
-        left = math.ceil(state.remaining / self.review_years - 1e-6)
         split = max(self.flight - 1, 0)
         flown = place_arrivals(state.ordered, sizes[:split], self.review_years)
         built = place_arrivals(state.building, sizes[split + 1 :], self.review_years)
@@ -306,9 +361,11 @@ def solve_stocks(
     )
     slots = max(flight - 1, 0)
     shape = (levels, *[flown] * slots, grounds, *[bought] * (production - 1))
-    check_size(math.prod(shape), flown, periods, count)
+    check_size(math.prod(shape), flown, periods, count, tables=2)
     discount = np.broadcast_to(np.asarray(discount, dtype=float), (count,))
-    raised = np.minimum(np.arange(levels)[:, None] + np.arange(flown), levels - 1)
+    receive, pass_period = get_steps(
+        transitions, period_costs, discount, flown, arrivals
+    )
     grids = np.indices(shape)
     above, ground = grids[: slots + 1].sum(axis=0), grids[slots + 1]
     supply = grids[slots + 1 :].sum(axis=0)
@@ -316,20 +373,6 @@ def solve_stocks(
     kept = np.arange(grounds)
     if production > 1:
         kept = kept[:, None] + np.arange(bought)
-    chances = None if arrivals is None else np.asarray(arrivals).T
-
-    def receive(values: np.ndarray) -> np.ndarray:
-        """Values by level (the second axis) as those by level and arrival."""
-        found = np.moveaxis(values[:, raised], 2, -1)  # (the arrival last)
-        if chances is not None:
-            found = found @ chances
-        return np.moveaxis(found, -1, 2)
-
-    def pass_period(values: np.ndarray) -> np.ndarray:
-        """The costs of a period and of the values by level after it."""
-        later = np.moveaxis(np.tensordot(transitions, values, axes=(1, 1)), 0, 1)
-        spent = period_costs.reshape(count, levels, *[1] * (values.ndim - 2))
-        return spent + discount.reshape(count, *[1] * (values.ndim - 1)) * later
 
     def options(values: np.ndarray) -> Iterator[tuple[int, int, np.ndarray]]:
         """The costs of each number launched and bought, in every state."""

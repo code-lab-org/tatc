@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 from scipy.sparse import csr_array
 from shapely import Point, box
 
@@ -167,7 +168,7 @@ class TestManeuverPlanner(unittest.TestCase):
         """The search finds the best of all moves of two satellites."""
         planner = _planner(phases=3)
         budget = 150
-        layers = [planner._get_moves(k, budget) for k in range(2)]
+        layers = planner._get_moves([budget] * 2)
         matrix = planner._coverage.matrix.toarray() > 0
         weights = planner._coverage.weights
         ways = []
@@ -335,13 +336,25 @@ class TestManeuverPlanner(unittest.TestCase):
                     satellite, phases=4, plane_changes=[(0, 90)], instant=instant
                 )
                 layers = (
-                    planner._get_jumps(0) if instant else planner._get_moves(0, np.inf)
+                    planner._get_jumps(0)
+                    if instant
+                    else planner._get_moves([np.inf])[0]
                 )
                 # (the place ahead by a quarter, and the same by its node)
                 costs = layers[0].costs[0]
                 self.assertGreater(costs[4], 5)
                 self.assertAlmostEqual(costs[4], costs[1], places=2)
                 self.assertAlmostEqual(costs[7], 0, places=6)
+
+    def test_workers(self):
+        """Worker processes observe the same."""
+        plans = [_planner(phases=3, n_jobs=n_jobs).plan(400) for n_jobs in (1, 2)]
+        self.assertGreater(plans[0].value, plans[0].baseline)
+        self.assertEqual(plans[0].value, plans[1].value)
+        pd.testing.assert_frame_equal(plans[0].maneuvers, plans[1].maneuvers)
+        pd.testing.assert_frame_equal(plans[0].observations, plans[1].observations)
+        with self.assertRaisesRegex(ValueError, "n_jobs"):
+            _planner(n_jobs=0)
 
     def test_still_maneuvering(self):
         """Satellites that maneuver after the first decision are reported."""
@@ -422,7 +435,7 @@ class TestManeuverPlanner(unittest.TestCase):
                         layers = (
                             planner._get_jumps(0)
                             if instant
-                            else planner._get_moves(0, 0)
+                            else planner._get_moves([0])[0]
                         )
                         counts = planner._coverage.count(
                             np.array([layer.rows[0, 0] for layer in layers])

@@ -30,14 +30,16 @@ import numpy as np
 from scipy.linalg import expm
 from scipy.sparse import csr_array
 
-from ...hashing import digest
+from .._counts import set_counts
 from ..ordering import OrderPolicy, OrderState, PlaneOrder, ReorderRule
-from ..resupply import SparesPolicy, set_counts
+from ..resupply import SparesPolicy
 from .stocking import (
-    MOST_STATES,
+    METRICS,
+    PolicyTable,
     StockTable,
     check_size,
     compute_full_chance,
+    get_steps,
     place_arrivals,
     solve_stocks,
 )
@@ -47,24 +49,10 @@ _TOO_MANY = (
     + "max_spares, and max_ground)"
 )
 _LIKELY = 0.01  # (the probability that a limit is reached of which to warn)
-_METRICS = ("cost", "satellites", "launches", "missing", "spares", "ground")
 
 
-def _check_states(
-    levels: int, sizes: int, lead: int, periods: int, measures: int
-) -> None:
-    """Checks that a problem is small enough to solve (see `solve_orders`), before any
-    array of its states is made."""
-    states = levels * sizes ** max(lead - 1, 0)
-    if states * sizes * max(measures, periods / 4) > MOST_STATES:
-        raise ValueError(
-            f"{states:,} states of {sizes} orders are too many: use longer "
-            + "periods between reviews, or smaller orders or stocks"
-        )
-
-
-@dataclass(frozen=True)
-class OrderTable:
+@dataclass(frozen=True, eq=False, repr=False)
+class OrderTable(PolicyTable):
     """
     The rule of a policy of orders that depends on the state of a plane (see
     `OrderPolicy.rule`): a table by time left, satellites in orbit, and orders.
@@ -88,31 +76,6 @@ class OrderTable:
         """int: The most satellites in orbit and on order."""
         return self.orders.shape[1] - 1
 
-    def __repr__(self) -> str:
-        # (with all of the orders, which identify the policy in a design)
-        return (
-            f"OrderTable(satellites={self.satellites}, review_years="
-            + f"{self.review_years}, shape={self.orders.shape}, orders="
-            + f"{self._digest()})"
-        )
-
-    def _digest(self) -> str:
-        """A hash of the orders, whatever the type of their array."""
-        orders = np.ascontiguousarray(self.orders, dtype=np.int32)
-        return digest(orders.tobytes(), 16)
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, OrderTable):
-            return NotImplemented
-        return (
-            self.satellites == other.satellites
-            and self.review_years == other.review_years
-            and np.array_equal(self.orders, other.orders)
-        )
-
-    def __hash__(self) -> int:
-        return hash((self.satellites, self.review_years, self._digest()))
-
     def __call__(self, state: OrderState) -> int:
         """
         Gets how many satellites to order.
@@ -126,13 +89,8 @@ class OrderTable:
         Raises:
             ValueError: If the plane has another number of satellites than the table.
         """
-        if state.satellites != self.satellites:
-            raise ValueError(
-                f"the orders are for planes of {self.satellites} satellites, not "
-                + f"{state.satellites} (see ReplenishmentModel.satellites)"
-            )
+        left = self.count_reviews(state)
         reviews, _, *sizes = self.orders.shape
-        left = math.ceil(state.remaining / self.review_years - 1e-6)
         if left < 1:
             return 0
         placed = place_arrivals(state.ordered, sizes, self.review_years)
@@ -200,28 +158,15 @@ def solve_orders(
     sizes = order_costs.shape[1]
     slots = max(lead - 1, 0)
     shape = (levels, *[sizes] * slots)
-    _check_states(levels, sizes, lead, periods, count)
+    check_size(math.prod(shape), sizes, periods, count)
     discount = np.broadcast_to(np.asarray(discount, dtype=float), (count,))
-    raised = np.minimum(np.arange(levels)[:, None] + np.arange(sizes), levels - 1)
     grids = np.indices((*shape, sizes))
     ordered = grids[-1]
     allowed = (grids.sum(axis=0) < levels) | (ordered == 0)
     placed = order_costs.reshape(count, *[1] * len(shape), sizes)
-    spent = period_costs.reshape(count, levels, *[1] * (slots + (lead > 0)))
-    factor = discount.reshape(count, *[1] * (len(shape) + (lead > 0)))
-
-    def receive(values: np.ndarray) -> np.ndarray:
-        """Values by level (the second axis) as those by level and arrival."""
-        found = np.moveaxis(values[:, raised], 2, -1)  # (the arrival last)
-        if arrivals is not None:
-            found = found @ np.asarray(arrivals).T
-        return np.moveaxis(found, -1, 2)
-
-    def pass_period(values: np.ndarray) -> np.ndarray:
-        """The costs of a period and of the values by level after it."""
-        later = np.moveaxis(np.tensordot(transitions, values, axes=(1, 1)), 0, 1)
-        return spent + factor * later
-
+    receive, pass_period = get_steps(
+        transitions, period_costs, discount, sizes, arrivals
+    )
     values = np.zeros((count, *shape))
     dtype = np.int16 if sizes > 127 else np.int8
     table = np.zeros((periods, *shape, *[sizes] * (supply is not None)), dtype=dtype)
@@ -415,7 +360,7 @@ class OrderPlan:
         """
         spares, ground = self._get_start(spares, ground_spares)
         values = self.values[:, self.table.satellites + spares, ground]
-        found = dict(zip(_METRICS, values))
+        found = dict(zip(METRICS, values))
         found["cost"] += self.satellite_cost * (spares + ground)
         for name in ("missing", "spares", "ground"):
             found[name] /= self.years
@@ -573,20 +518,12 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         for name in ("years", "review_years"):
             if not getattr(self, name) > 0:
                 raise ValueError(f"{name} must be positive")
-        set_counts(self, "satellites", "max_spares", "max_ground")
-        for name in ("launch_capacity", "max_order"):
-            if getattr(self, name) is not None:
-                set_counts(self, name)
-        if self.satellites < 1 or self.max_spares < 0:
-            raise ValueError("a plane needs satellites, and max_spares not negative")
+        set_counts(self, "max_spares", "max_ground", least=0)
+        set_counts(self, "satellites", "launch_capacity", "max_order", least=1)
         if not 0 <= self.launch_failure < 1:
             raise ValueError("launch_failure must be a probability below 1")
         if not self.discount_rate > -1:
             raise ValueError("the discount rate must be greater than -1")
-        for name in ("launch_capacity", "max_order"):
-            value = getattr(self, name)
-            if value is not None and value < 1:
-                raise ValueError(f"{name} must be at least 1")
         if self.max_ground and self.flight >= self.lead:
             raise ValueError(
                 "satellites on the ground need a lead time longer than that of their "
@@ -710,13 +647,9 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
 
     def _check(self) -> None:
         """Checks that the plane does not have too many states (see `solve_orders`)."""
-        _check_states(
-            self.satellites + self.max_spares + 1,
-            self.largest + 1,
-            self.lead,
-            self.periods,
-            len(_METRICS),
-        )
+        levels, sizes = self.satellites + self.max_spares + 1, self.largest + 1
+        states = levels * sizes ** max(self.lead - 1, 0)
+        check_size(states, sizes, self.periods, len(METRICS))
 
     def _warn(self, most: int, chance: float = 0.0) -> None:
         """Warns if the best policy has the most spares that the model allows, or has
@@ -971,7 +904,9 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             self.max_ground + 1,
             *[largest + 1] * (self.lead - self.flight - 1),
         )
-        check_size(math.prod(shape), self.largest + 1, self.periods, len(_METRICS))
+        check_size(
+            math.prod(shape), self.largest + 1, self.periods, len(METRICS), tables=2
+        )
         found = np.zeros((2, self.periods, *shape), dtype=int)
         for state in np.ndindex(shape):
             level, *coming = state[: slots + 1]

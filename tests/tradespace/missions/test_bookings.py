@@ -172,6 +172,18 @@ class TestRequests(unittest.TestCase):
         simulation.slots[0, 0].up = 0.0  # (as before the end)
         self.assertEqual(simulation.get_ages(-1e-12, 0), (0.0,))
 
+    def test_next_due(self):
+        """The last event before reviews is that of all events, in any order."""
+        simulation = Simulation(_plan(), FailureModel(), None)
+        rng = np.random.default_rng(0)
+        for _ in range(50):
+            simulation.events.clear()
+            times, ranks = rng.integers(0, 9, 20).tolist(), rng.integers(0, 2, 20)
+            for time, rank in zip(times, ranks.tolist()):
+                simulation.schedule(time, None, rank=rank)
+            due = [at for at, rank in zip(times, ranks) if rank == 0 and at <= 4]
+            self.assertEqual(simulation.next_due(4), max(due, default=None))
+
 
 if __name__ == "__main__":
     unittest.main()
