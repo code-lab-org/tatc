@@ -134,15 +134,17 @@ class Stocks:
         waits = bool(waiting) and waiting[-1][0] == position
         return not waits or len(waiting) <= self.ordered[plane]
 
-    def fill(self, time: float, plane: int) -> None:
-        """The spares of a plane take the places that wait for them."""
+    def fill(self, time: float, plane: int) -> bool:
+        """The spares of a plane take the places that wait for them: returns whether
+        others are found to have failed, in place of which it is then to order."""
         self._forget(plane)
         waiting = self.waiting[plane]
         while waiting and self.simulation.spares.counts[plane] > 0:
             self.simulation.spares.use(time, plane, waiting.popleft()[0])
-        if waiting:
-            # (those that failed are known as the plane needs them)
-            self.simulation.spares.discover(time, self.simulation.planes[plane])
+        # (those that failed are known as the plane needs them)
+        return bool(waiting) and self.simulation.spares.discover(
+            time, self.simulation.planes[plane]
+        )
 
     def _forget(self, plane: int) -> None:
         """Positions that were restored otherwise, as by their planned replacement,

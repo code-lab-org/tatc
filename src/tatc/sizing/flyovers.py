@@ -47,11 +47,18 @@ _SLACK = 1e-3
 _REFINEMENTS = 3
 """The refinements of the altitude of a drift that takes a given time."""
 
+_MOST_PHASE = 400.0
+"""More than the change of the phase (degrees) of a flyover, of up to a revolution and
+what its satellite moves as the node drifts."""
+
 _BISECTIONS = 25
 """The bisections of the change of the phase for the soonest flyover within a limit."""
 
 _ROUNDING_S = 1e-3
 """The time (seconds) by which the rounding of that of a flyover may shorten it."""
+
+_CLIPS = 5
+"""The most times that a window is clipped for its flyovers to be within a period."""
 
 _SOONER = 1.0
 """The least time (seconds) by which a flyover of more delta-v is sooner."""
@@ -318,6 +325,47 @@ def _find_passes(
     return passes
 
 
+def _get_shift(item: _Pass, drifts: tuple[_Drifts, _Drifts], turning: float) -> float:
+    """
+    Gets the time (seconds) by which the drift of the node delays a flyover, for the rate
+    at which the place passes (degrees per second).
+    """
+    return item.phase * drifts[0 if item.phase > 0 else 1].node_ratio / turning
+
+
+def _find_passes_within(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    window: Window,
+    latitude: float,
+    rates: tuple[float, float],
+    drifts: tuple[_Drifts, _Drifts],
+    limit: float | None,
+    period: tuple[float, float],
+) -> list[_Pass]:
+    """
+    Finds the flyovers of `_find_passes` within a period (seconds), from a window without
+    the drift of the node, by which they are sooner or later: clipped by as much at the
+    start or end of the period.
+    """
+    low, high = window.seconds[0], window.seconds[-1]
+    for _ in range(_CLIPS):
+        passes = _find_passes(window, latitude, rates, drifts, limit)
+        outside = [
+            item for item in passes if not period[0] <= item.seconds <= period[1]
+        ]
+        if not outside:
+            return passes
+        for item in outside:
+            shift = _get_shift(item, drifts, rates[1])
+            if item.seconds > period[1]:
+                high = min(high, period[1] - shift - _ROUNDING_S)
+            else:
+                low = max(low, period[0] - shift + _ROUNDING_S)
+        if low >= high:
+            return []
+        window = window.clip(low, high)
+    return []
+
+
 def find_flyovers(
     orbit: AllOrbits,
     place: Point | GroundStation,
@@ -445,6 +493,14 @@ def search_flyovers(
     instrument sees the place: a lag (seconds) before the satellite passes it.
     """
     check_time_window(start, end)
+    period = (
+        (
+            0.0
+            if earliest is None
+            else max(get_elapsed_time(start, earliest).total_seconds(), 0.0)
+        ),
+        get_elapsed_time(start, end).total_seconds(),
+    )
     element = get_mean_elements(orbit, start)
     axis = float(element.get_semimajor_axis())
     check_arguments(
@@ -453,6 +509,7 @@ def search_flyovers(
         axis,
         {"acceleration": acceleration},
         _STEPS,
+        min_altitude,
     )
     if delta_v is not None and delta_v < 0:
         raise ValueError("delta_v must not be negative")
@@ -472,16 +529,14 @@ def search_flyovers(
     ground = Ground.at(place, axis - EARTH_MEAN_RADIUS, swath_width, swath_offset)
     turning = get_node_rate(motion.node)
     angle = ground.get_right_ascension(start) - element.ra_of_asc_node
+    # (with more time than a drift by a revolution changes that of a flyover)
+    margin = max(abs(_MOST_PHASE * drift.node_ratio / turning) for drift in drifts)
     windows = ground.get_windows(
         element.inclination,
         angle,
         turning,
-        (
-            0.0
-            if earliest is None
-            else max(get_elapsed_time(start, earliest).total_seconds(), 0.0)
-        ),
-        get_elapsed_time(start, end).total_seconds(),
+        max(period[0] - margin, 0.0),
+        period[1] + margin,
     )
     windows = select_light(
         windows,
@@ -503,16 +558,16 @@ def search_flyovers(
     limit = None if delta_v is None else delta_v * (1 - _SLACK)
     flyovers = []
     for window in windows:
-        for item in _find_passes(
+        for item in _find_passes_within(
             window,
             element.arg_of_pericenter + element.mean_anomaly,
             (motion.latitude, turning),
             drifts,
             limit,
+            period,
         ):
             # (the time at which the plane passes, without the drift of the node)
-            drift = drifts[0] if item.phase > 0 else drifts[1]
-            passed = item.seconds - item.phase * drift.node_ratio / turning
+            passed = item.seconds - _get_shift(item, drifts, turning)
             offset = float(
                 ground.get_offset(element.inclination, angle + turning * passed)
             )

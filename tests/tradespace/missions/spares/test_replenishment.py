@@ -7,6 +7,7 @@ of least expected cost (`ReplenishmentModel`).
 
 import dataclasses
 import itertools
+import math
 import unittest
 import warnings
 
@@ -1191,6 +1192,67 @@ class TestReplenishmentModel(unittest.TestCase):
                     self.assertEqual(len(texts), int(spares == 2))
                     self.assertTrue(all("max_spares (2)" in text for text in texts))
                     self.assertTrue(all(w.filename == __file__ for w in caught))
+
+    def test_most_spares_on_order(self):
+        """The warning also tells if a policy reaches the most spares in the mission,
+        as with this one, which costs less with more."""
+        model = ReplenishmentModel(
+            satellites=4,
+            failure_rate=0.5,
+            years=8,
+            lead_years=1,
+            satellite_cost=5,
+            launch_cost=0,
+            shortage_cost=100,
+            review_years=0.5,
+            spare_failure_rate=0.5,
+        )
+        with self.assertWarnsRegex(UserWarning, r"max_spares \(4\)"):
+            plan = model.optimize()
+        self.assertLess(plan.spares, 4)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            more = dataclasses.replace(model, max_spares=10).optimize()
+        self.assertLess(more.metrics()["cost"], 0.8 * plan.metrics()["cost"])
+
+    def test_spares_chance(self):
+        """A plane of one satellite that orders two once it fails reaches a limit of one
+        spare if it fails before the last review."""
+        for lead, options in itertools.product(
+            (0, 1, 2), ({}, {"launch_failure": 0.3})
+        ):
+            model = dataclasses.replace(
+                PLANE, satellites=1, max_spares=1, lead_years=lead * 0.5, **options
+            )
+            orders = np.zeros((model.periods, 3, *[3] * max(lead - 1, 0)), dtype=int)
+            orders[(slice(None), 0, *[0] * max(lead - 1, 0))] = 2
+            table = OrderTable(orders, 1, 0.5)
+            # pylint: disable-next=protected-access
+            chance = model._get_spares_chance(table, 0)
+            years = model.years - 0.5
+            self.assertAlmostEqual(chance, -math.expm1(-model.failure_rate * years))
+
+    def test_counts(self):
+        """Counts may be floats, as those of designs, that are whole."""
+        model = dataclasses.replace(
+            PLANE, satellites=3.0, max_spares=2.0, launch_capacity=2.0, max_order=2.0
+        )
+        whole = dataclasses.replace(PLANE, launch_capacity=2, max_order=2)
+        self.assertEqual(model, whole)
+        self.assertEqual(model.optimize(), whole.optimize())
+        for name in ("satellites", "max_spares", "max_ground", "max_order"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, name):
+                dataclasses.replace(PLANE, **{name: 2.5})
+
+    def test_reviews_of_policy(self):
+        """A policy is evaluated at its own reviews, and not at others."""
+        rule = ReorderRule(1, 0)
+        expected = PLANE.evaluate(rule).metrics(1)
+        for years in (None, PLANE.review_years):
+            plan = PLANE.evaluate(OrderPolicy(rule, spares=1, review_years=years))
+            self.assertEqual(plan.metrics(), expected)
+        with self.assertRaisesRegex(ValueError, "reviewed every 1 years"):
+            PLANE.evaluate(OrderPolicy(rule, spares=1, review_years=1))
 
     def test_spares_of_policy(self):
         """A policy is evaluated with the spares that it launches with each plane."""

@@ -590,6 +590,8 @@ class TestSharedStockModel(unittest.TestCase):
         """A plan with as many spares in orbit as the model allows warns."""
         with self.assertWarnsRegex(UserWarning, "max_spares"):
             self.model.optimize(runs=10)
+        with self.assertWarnsRegex(UserWarning, "max_spares"):
+            self.model.compute_bound()
 
 
 if __name__ == "__main__":

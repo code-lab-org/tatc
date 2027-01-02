@@ -362,6 +362,30 @@ class TestFindFlyovers(unittest.TestCase):
                 track = flyover.get_transfer().orbit.get_orbit_track([seen])
                 self.assertEqual(bool(track.is_sunlit(de421)[0]), sunlit)
 
+    def test_within_period(self):
+        """Flyovers are not after the end, by which the node drifts meanwhile, and a
+        later end leaves those before."""
+        start = START + timedelta(hours=5)
+        orbit = _orbit(
+            inclination=30,
+            right_ascension_ascending_node=348.9222750013516,
+            true_anomaly=222.08495336096814,
+            epoch=start,
+        )
+        place = Point(latitude=14.004034696456198, longitude=67.1865133356064)
+
+        def find(end):
+            return find_flyovers(orbit, place, start, end, swath_width=100e3)
+
+        first, last = find(start + timedelta(hours=14))
+        # (the plane passes the place some minutes before the satellite)
+        for seconds in (-150, -120, -60, -1, 1, 60, 150):
+            end = last.time + timedelta(seconds=seconds)
+            found = find(end)
+            self.assertEqual(found[0].time, first.time)
+            self.assertEqual(len(found), 2 if seconds > 0 else 1)
+            self.assertTrue(all(item.time <= end for item in found))
+
     def test_out_of_reach(self):
         self.assertEqual(_find(place=Point(latitude=80, longitude=0)), [])
         # a place near the highest latitude is passed once a day, for longer
@@ -389,6 +413,7 @@ class TestFindFlyovers(unittest.TestCase):
             {"swath_width": 0},
             {"delta_v": -1},
             {"acceleration": 0},
+            {"min_altitude": -1},
             {"min_solar_elevation": 10, "max_solar_elevation": 5},
             {"days": -1},
         ):

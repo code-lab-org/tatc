@@ -215,6 +215,68 @@ class TestShortage(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate_spares(chain, later, COSTS)
 
+    def test_orders_of_one(self):
+        """Orders of one leave the spares of an infinite-server queue, whatever the
+        distribution of their lead times, as simulated."""
+        policy, wait = SparesPolicy(order=1, reorder=4), 0.2
+        mean = 2.16
+        demands = np.arange(100)
+        shares = stats.poisson.pmf(demands, mean)
+        fill = shares[:5].sum()
+        missing = (shares * np.maximum(demands - 5, 0)).sum()
+        stock = (shares * np.maximum(5 - demands, 0)).sum()
+        for launch in (0.0, 0.5, 1.0):
+            chain = configure(
+                CHAIN,
+                satellites_per_plane=36,
+                failure_rate=0.3,
+                procurement_years=(1 - launch) * wait,
+                launch_wait_years=launch * wait,
+            )
+            found = evaluate_spares(chain, policy, COSTS)
+            # (also if spares hardly fail)
+            aging = configure(chain, spare_failure_rate=1e-9)
+            for metrics in (found, evaluate_spares(aging, policy, COSTS)):
+                with self.subTest(launch=launch):
+                    self.assertAlmostEqual(metrics.plane_fill_rate, fill, places=5)
+                    self.assertAlmostEqual(metrics.plane_shortage, missing, places=5)
+                    self.assertAlmostEqual(metrics.plane_stock, stock, places=5)
+        runs = simulate_spares(chain, policy, COSTS, runs=10, years=40, seed=1).mean()
+        self.assertAlmostEqual(runs.plane_fill_rate, fill, delta=0.01)
+        self.assertAlmostEqual(runs.plane_shortage, missing, delta=0.01)
+
+    def test_orders_of_one_in_parking_orbits(self):
+        """Orders of one of a parking orbit also arrive whenever they are launched."""
+        chain = configure(
+            CHAIN, satellites_per_plane=20, procurement_years=0.1, launch_wait_years=0.4
+        )
+        policy = SparesPolicy(2, 1, 3, 800e3, 1, 2)
+        found = evaluate_spares(chain, policy, COSTS)
+        # the orders of planes of each parking orbit in a mean lead time
+        mean = chain.planes * chain.plane_failures / 2 / 3 * 0.5
+        demands = np.arange(100)
+        shares = stats.poisson.pmf(demands, mean)
+        self.assertAlmostEqual(found.parking_fill_rate, shares[:3].sum())
+        self.assertAlmostEqual(
+            found.parking_stock, 2 * (shares * np.maximum(3 - demands, 0)).sum()
+        )
+
+    def test_stock_of_late_orders(self):
+        """Planes that order once failures wait have the spares that are left of their
+        orders, and the cost of holding them."""
+        chain = configure(CHAIN, procurement_years=0.5, launch_wait_years=0.0)
+        for order, reorder in ((2, -1), (4, -2)):
+            policy = SparesPolicy(order, reorder)
+            found = evaluate_spares(chain, policy, COSTS)
+            runs = simulate_spares(chain, policy, COSTS, runs=10, years=40, seed=1)
+            with self.subTest(order=order):
+                self.assertAlmostEqual(
+                    runs.plane_stock.mean() / found.plane_stock, 1, delta=0.08
+                )
+                self.assertAlmostEqual(
+                    found.holding, 0.5 * chain.planes * found.plane_stock
+                )
+
     def test_reorder_of_an_empty_plane(self):
         with self.assertRaises(ValueError):
             evaluate_spares(CHAIN, SparesPolicy(order=41, reorder=-40), COSTS)

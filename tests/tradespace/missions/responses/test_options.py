@@ -22,6 +22,7 @@ from tatc.schemas import (
     CircularOrbit,
     ConicalInstrument,
     GeneralPerturbationsOrbit,
+    GeosynchronousOrbit,
     Instrument,
     Point,
     PointedInstrument,
@@ -280,6 +281,48 @@ class TestCompareResponses(unittest.TestCase):
             pd.DataFrame(other.responses.drop(columns="geometry")),
             pd.DataFrame(self.comparison.responses.drop(columns="geometry")),
         )
+
+    def test_as_intervals(self):
+        """An event that begins in a long view is observed at once, whatever the
+        horizon, for which no satellite moves or is launched."""
+        geostationary = Satellite(
+            name="High",
+            orbit=GeosynchronousOrbit(longitude=-75, epoch=START),
+            instruments=[Instrument(name="Imager", field_of_regard=18)],
+        )
+        options = {
+            "high": ResponseOption([geostationary]),
+            "launch": ResponseOption([geostationary], launch=LAUNCH),
+        }
+        events = _events().loc[["b"]]
+        for days in (2, 4):
+            horizon = timedelta(days=days)
+            middle = compare_responses(events, options, horizon).responses
+            np.testing.assert_allclose(middle["response"][0] / horizon, 0.5, atol=1e-3)
+            self.assertFalse(pd.isna(middle["liftoff"][1]))
+            found = compare_responses(events, options, horizon, as_intervals=True)
+            self.assertTrue((found.responses["response"] == timedelta(0)).all())
+            self.assertTrue(found.responses["liftoff"].isna().all())
+            self.assertEqual(list(found.responses["satellite"]), ["High"] * 2)
+
+    def test_starts_of_views(self):
+        """The responses by the starts of views are those of the observations, some of
+        minutes sooner than by their middles."""
+        options = {"alone": ResponseOption(SATELLITES), "none": ResponseOption([])}
+        middle = compare_responses(_events(), options, HORIZON).responses
+        found = compare_responses(_events(), options, HORIZON, as_intervals=True)
+        made = found.observations
+        answered = compute_event_responses(
+            made, _events(), event_column="event", as_intervals=True
+        )
+        sooner = (middle["response"] - found.responses["response"]).dropna()
+        self.assertEqual(
+            list(found.responses["response"][:4]), list(answered["response"])
+        )
+        self.assertEqual(len(sooner), 3)
+        self.assertTrue((sooner > timedelta(0)).all())
+        self.assertTrue((sooner < timedelta(minutes=10)).all())
+        self.assertTrue(found.responses["response"][4:].isna().all())
 
     def test_sunlit(self):
         # an optical instrument is flown over in daylight, at least most often

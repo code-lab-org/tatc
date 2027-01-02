@@ -305,10 +305,12 @@ class Simulation:
 
     def is_coming(self, place: tuple[int, int]) -> bool:
         """Whether a restoration is on its way to a position, or to one whose
-        satellites are moved to it."""
+        satellites are moved to it, or is booked for one of these."""
         via: tuple[int, int] | None = place
         while via is not None:
             if self.slots[via].coming > 0:
+                return True
+            if via[0] in self.retired and self.bookings.carries(*via):
                 return True
             via = self.origins.get(via)
         return False
@@ -335,7 +337,10 @@ class Simulation:
         relieved, slot.relieved = slot.relieved, False
         if self._replace(time, plane, position):
             self.relieve(plane, position)
-        elif relieved:
+            return
+        if slot.up is not None and self.stocks is None:
+            slot.pending = False  # (it may be restored once it fails)
+        if relieved:
             # (its replacement was lost, and there is no other)
             self._foresee(time, plane, position)
 
@@ -550,12 +555,12 @@ class Simulation:
             ):
                 continue
             if slot.craft is not None:
-                ages.append(time - slot.craft.launched)
+                ages.append(max(time - slot.craft.launched, 0.0))
             elif self.deployment.transfers is None and (
                 (plane, position) not in self.origins
             ):
                 # (lost in its launch, or else on the way to its place)
-                ages.append(time - slot.down)
+                ages.append(max(time - slot.down, 0.0))
         return tuple(ages)
 
     def next_due(self, time: float) -> float | None:

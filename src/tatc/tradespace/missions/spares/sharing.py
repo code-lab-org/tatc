@@ -31,7 +31,7 @@ import numpy as np
 
 from ...hashing import digest
 from ..ordering import OrderPolicy, OrderState, PlaneOrder, PlaneStock
-from .replenishment import ReplenishmentModel, solve_orders
+from .replenishment import OrderTable, ReplenishmentModel, solve_orders
 from .stocking import place_arrivals
 
 _PRICES = (0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
@@ -235,7 +235,7 @@ class SharedStockModel:
     planes are large, or have enough spares in orbit.
 
     The policy found is close to the best, but not the best: in cases with two planes that
-    can be solved exactly, it costs up to 5% more (see the validation notebook
+    can be solved exactly, it costs up to a few percent more (see the validation notebook
     `ValidateSharedSpares`). For few planes it may therefore cost more than satellites on
     the ground that are not shared, which then are the better plan.
 
@@ -289,13 +289,17 @@ class SharedStockModel:
     def compute_bound(self) -> float:
         """
         Computes a cost of all planes that no policy is below: that of planes for which
-        a satellite is always on the ground, bought as it is launched.
+        a satellite is always on the ground, bought as it is launched. This is of
+        policies with at most the `max_spares` of each plane, of which others with more
+        may cost less: a warning tells if it is likely to matter.
 
         Returns:
             float: the expected present cost (see `SharedPlan.metrics`)
         """
-        # pylint: disable-next=protected-access
-        plan = self._get_supplied()._get_plan(None)
+        # pylint: disable=protected-access
+        model = self._get_supplied()
+        plan = model._get_plan(None)
+        model._warn(plan.spares, model._get_spares_chance(plan.table, plan.spares))
         return self.planes * plan.metrics()["cost"]
 
     def optimize(self, *, runs: int = 4000, seed: int = 0) -> SharedPlan:
@@ -331,8 +335,11 @@ class SharedStockModel:
                 last = found.supply if supply is None else supply
                 supply = (found.supply + last) / 2
         _, spares, launches, targets, ground = best
-        # pylint: disable-next=protected-access
-        self.plane._warn(spares)
+        # (of the launches if there are satellites on the ground)
+        table = OrderTable(launches[..., -1], self.plane.satellites, search.step)
+        # pylint: disable=protected-access
+        chance = self._get_supplied()._get_spares_chance(table, spares)
+        self.plane._warn(spares, chance)
         found = search.draw(spares, launches, targets, ground, runs, seeds[2]).metrics
         return SharedPlan(
             SharedTable(

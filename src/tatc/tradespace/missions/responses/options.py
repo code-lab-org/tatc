@@ -12,7 +12,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import NamedTuple
@@ -334,7 +334,10 @@ def _concatenate(frames: list[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
         {
             "target_hash": pd.Series(dtype=object),
             "satellite": pd.Series(dtype=object),
-            "epoch": pd.Series(dtype="datetime64[ns, UTC]"),
+            **{
+                column: pd.Series(dtype="datetime64[ns, UTC]")
+                for column in ("start", "epoch", "end")
+            },
             "option": pd.Series(dtype=object),
             "event": pd.Series(dtype=object),
         },
@@ -349,15 +352,18 @@ def _get_responses(
     events: gpd.GeoDataFrame,
     observations: gpd.GeoDataFrame,
     actions: list[dict[str, object]],
+    as_intervals: bool,
 ) -> gpd.GeoDataFrame:
     """Gets the responses of an option, by its observations and what it does."""
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
     answered = compute_event_responses(
         observations,
         events.assign(expires=pd.to_datetime([event.end for event in listed])),
         event_column="event",
+        as_intervals=as_intervals,
     )
     first = (
-        observations.sort_values("epoch", kind="stable")
+        observations.sort_values(_get_look_column(as_intervals), kind="stable")
         .drop_duplicates("event")
         .set_index("event")["satellite"]
         .reindex(events.index)
@@ -383,18 +389,30 @@ def _get_responses(
     return result
 
 
+def _get_look_column(as_intervals: bool) -> str:
+    """Gets the column of the time at which an observation (from the onset of its event
+    at the earliest) observes the event."""
+    return "start" if as_intervals else "epoch"
+
+
 class _Observer:
     """
     Collects the observations of events by satellites, keeping those of the satellites
-    that several options share. If any option maneuvers, all satellites are `released`:
-    followed from the onset in the model of the maneuvers (see `release_orbit`), so that
-    the options differ by what they do, and not by their models.
+    that several options share, and when they first observe an event. If any option
+    maneuvers, all satellites are `released`: followed from the onset in the model of the
+    maneuvers (see `release_orbit`), so that the options differ by what they do, and not
+    by their models.
     """
 
     def __init__(
-        self, instrument_index: int | None, min_elevation_angle: float, released: bool
+        self,
+        instrument_index: int | None,
+        min_elevation_angle: float,
+        as_intervals: bool,
+        released: bool,
     ):
         self.instrument_index = instrument_index
+        self.look_column = _get_look_column(as_intervals)
         self.min_elevation_angle = min_elevation_angle
         self.released = released
         self._kept: dict[
@@ -431,6 +449,11 @@ class _Observer:
                 flown.append(follower)
                 looks[satellite.name] = made
         return flown, looks
+
+    def get_first(self, looks: Iterable[pd.DataFrame]) -> pd.Timestamp | None:
+        """Gets the time of the first look of observations, or `None`."""
+        times = [frame[self.look_column].min() for frame in looks if len(frame) > 0]
+        return min(times, default=None)
 
     def _follow(
         self, event: _Event, satellite: Satellite
@@ -495,12 +518,6 @@ def _narrow_light(view: View, spread: float) -> SolarLimits:
     low, high = view.light
     margin = min(_MARGIN_SUN + _SUN_RATE * spread, _MARGIN_SHARE * (high - low))
     return SolarLimits(low + margin, high - margin)
-
-
-def _get_first(looks: Mapping[str, pd.DataFrame]) -> pd.Timestamp | None:
-    """Gets the time of the first of observations, or `None`."""
-    times = [frame["epoch"].min() for frame in looks.values() if len(frame) > 0]
-    return min(times, default=None)
 
 
 def _get_altitude(satellite: Satellite, time: datetime) -> float:
@@ -613,7 +630,7 @@ def _maneuver(
     begin = shift_time(event.start, plan.notice)
     if begin >= event.end:
         return None
-    first = _get_first(looks)
+    first = observer.get_first(looks.values())
     last = event.end if first is None else first.floor("us").to_pydatetime()
     if last <= begin:
         return None
@@ -640,7 +657,7 @@ def _maneuver(
         moved = satellite.model_copy(update={"orbit": transfer.orbit})
         if observer.confirm(event, moved, time, event.start, chosen.view):
             made = observer.observe(event, moved, event.start, event.end)
-            if first is None or made["epoch"].min() < first:
+            if first is None or observer.get_first([made]) < first:
                 looks[satellite.name] = made
                 return satellite.name, transfer.delta_v
         search.reject(chosen)
@@ -724,7 +741,7 @@ def _launch(
     begin = shift_time(event.start, plan.notice)
     if begin >= event.end:
         return None
-    first = _get_first(looks)
+    first = observer.get_first(looks.values())
     last = None if first is None else first - plan.min_gain
     # the soonest of all inclinations, directions, and passes that observes the event
     for launch, view in _list_launches(event, plan, begin, observer):
@@ -734,7 +751,7 @@ def _launch(
         if not observer.confirm(event, satellite, launch.flyover, launch.ready, view):
             continue
         made = observer.observe(event, satellite, launch.ready, event.end)
-        if last is not None and made["epoch"].min() >= last:
+        if last is not None and observer.get_first([made]) >= last:
             return None
         looks[name] = made
         return launch.liftoff
@@ -750,11 +767,13 @@ def _respond(
     options: dict[str, ResponseOption],
     instrument_index: int | None,
     min_elevation_angle: float,
+    as_intervals: bool,
 ) -> _Responses:
     """Responds to events by each option (also in a worker process)."""
     observer = _Observer(
         instrument_index,
         min_elevation_angle,
+        as_intervals,
         any(option.maneuver is not None for option in options.values()),
     )
     result: _Responses = {name: ([], []) for name in options}
@@ -793,6 +812,7 @@ def compare_responses(
     *,
     instrument_index: int | None = 0,
     min_elevation_angle: float = 0.0,
+    as_intervals: bool = False,
     n_jobs: int = 1,
 ) -> ResponseComparison:
     """
@@ -827,9 +847,14 @@ def compare_responses(
     the sun must also observe at some glint angles. Launches with such angles also take
     the longest (up to about half a minute for an event).
 
-    The first observation is that of any satellite, at the middle of its pass. For the
+    The first observation is that of any satellite, at the middle of its pass, unless
+    `as_intervals`: then it is at the start of its view, or at the onset of an event that
+    begins in view, as of a satellite in a geosynchronous orbit or a high one, whose
+    views are long. (Maneuvers and launches are still planned for the middle of their
+    passes, which is to be before the others observe the event.) For the
     delivery of data, give the `observations` of the result, for an option, to
-    `compute_event_responses` with `downlinks` and `event_column="event"`.
+    `compute_event_responses` with `downlinks` and `event_column="event"` (and the same
+    `as_intervals`).
 
     Args:
         events (geopandas.GeoDataFrame): The events, as for `compute_event_responses`:
@@ -841,6 +866,9 @@ def compare_responses(
             or `None` for all of them.
         min_elevation_angle (float): The least elevation angle (degrees) of a satellite
             at which a place is observed.
+        as_intervals (bool): `True` for satellites that observe throughout their views,
+            or `False` (default) at the middle of each, as for
+            `compute_event_responses`.
         n_jobs (int): The number of worker processes (1 for this process, -1 for as
             many as it has processors), which need joblib. Each event takes about a
             twentieth of a second for each satellite and week of the horizon.
@@ -906,9 +934,10 @@ def compare_responses(
         raise ValueError("n_jobs must be positive or -1")
     listed = _list_events(events, horizon)
     options = dict(options)
+    how = (instrument_index, min_elevation_angle, as_intervals)
     workers = min(_count_processors() if n_jobs == -1 else n_jobs, len(listed))
     if workers == 1:
-        parts = [_respond(listed, options, instrument_index, min_elevation_angle)]
+        parts = [_respond(listed, options, *how)]
     else:
         # (several for each worker, as events differ in the time that they take)
         size = math.ceil(len(listed) / (workers * 4))
@@ -917,8 +946,7 @@ def compare_responses(
                 _respond,
                 listed[k : k + size],
                 options,
-                instrument_index,
-                min_elevation_angle,
+                *how,
             )
             for k in range(0, len(listed), size)
         ]
@@ -927,7 +955,9 @@ def compare_responses(
     for name in options:
         made = _concatenate([frame for part in parts for frame in part[name][1]])
         actions = [action for part in parts for action in part[name][0]]
-        responses.append(_get_responses(name, listed, events, made, actions))
+        responses.append(
+            _get_responses(name, listed, events, made, actions, as_intervals)
+        )
         if len(made) > 0:
             observations.append(made)
     return ResponseComparison(

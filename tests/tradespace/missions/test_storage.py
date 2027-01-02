@@ -64,7 +64,7 @@ def _get_satellites(planes, per_plane, instruments):
 def _plan(planes=1, per_plane=1, *, years=10.0, rate=None, design_life=None, **options):
     """The deployment of a mission, whose spares take a fifth of a year to arrive."""
     policy = {"detection_years": 0, "drift_years": 0, "procurement_years": 0.2}
-    names = ("propellant", "stages")
+    names = ("propellant", "stages", "transfers")
     given = {name: options.pop(name) for name in names if name in options}
     satellites = _get_satellites(planes, per_plane, options.pop("instruments", ("A",)))
     names = pd.DataFrame({"satellite": [item.name for item in satellites]})

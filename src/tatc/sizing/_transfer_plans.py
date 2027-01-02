@@ -38,6 +38,11 @@ NODE_TOLERANCE = 1.0
 than a drift between orbits of one inclination does in a revolution of phase,
 near-equatorial ones aside."""
 
+_ROUNDING = 1e-6, 1e-3
+"""The delta-v (meters per second) and time (seconds) by which the limits of a transfer
+may be exceeded for rounding, such as if they are those of another, if it would not be
+possible otherwise."""
+
 _ZOOMS = 8
 """The refinements of the search of drift altitudes, each of an eighth of the
 last."""
@@ -264,11 +269,12 @@ class TransferProblem:
         lowest: float,
         feasible: Callable[[TransferPlan], bool],
         order: Callable[[TransferPlan], tuple[float, float]],
+        others: Iterable[float] = (),
     ) -> TransferPlan | None:
         """
         Searches the semimajor axes at which to drift for the first in an
-        order of the plans that are feasible: those of `candidates`, then
-        successively finer ones between the neighbors of the best.
+        order of the plans that are feasible: those of `candidates` and others
+        given, then successively finer ones between the neighbors of the best.
         """
 
         def best_of(axes: list[float]) -> tuple[int, TransferPlan] | None:
@@ -276,7 +282,7 @@ class TransferProblem:
             kept = [(k, p) for k, p in plans if p is not None and feasible(p)]
             return min(kept, key=lambda item: order(item[1])) if kept else None
 
-        axes = self.candidates(lowest)
+        axes = sorted({*self.candidates(lowest), *others})
         found = best_of(axes)
         if found is None:
             return None
@@ -307,15 +313,19 @@ def find_plan(
     Finds the plan of a transfer within limits (see `plan_transfer`), kept as many
     satellites, or one of them at many times, make the same transfer.
     """
+    most = math.inf if delta_v is None else delta_v
+    latest = math.inf if seconds is None else seconds
 
-    def feasible(plan: TransferPlan) -> bool:
-        return (delta_v is None or plan.delta_v <= delta_v + TOLERANCE) and (
-            seconds is None or plan.duration <= seconds + TOLERANCE
-        )
+    def is_cheap(plan: TransferPlan, slack: float = TOLERANCE) -> bool:
+        return plan.delta_v <= most + slack
 
-    def order(plan: TransferPlan) -> tuple[float, float]:
-        if seconds is None:
-            return plan.duration, plan.delta_v
+    def is_timely(plan: TransferPlan, slack: float = TOLERANCE) -> bool:
+        return plan.duration <= latest + slack
+
+    def by_time(plan: TransferPlan) -> tuple[float, float]:
+        return plan.duration, plan.delta_v
+
+    def by_delta_v(plan: TransferPlan) -> tuple[float, float]:
         return round(plan.delta_v, 6), plan.duration
 
     if (problem.node is None and problem.phase is None) or (
@@ -327,16 +337,33 @@ def find_plan(
                 "a drift in the initial orbit does not reach the changes of the "
                 "node and phase: give the most delta_v or duration of the transfer"
             )
-        return plan if feasible(plan) else None
-    return problem.search(lowest, feasible, order)
+        fits = is_cheap(plan, _ROUNDING[0]) and is_timely(plan, _ROUNDING[1])
+        return plan if fits else None
+    if seconds is None:
+        plan = problem.search(lowest, is_cheap, by_time)
+        if plan is None:
+            plan = problem.search(lowest, lambda _: True, by_delta_v)
+        return plan if plan is not None and is_cheap(plan, _ROUNDING[0]) else None
+    # the least delta-v for the time, whatever its limit: as few drifts are within both
+    # if it is close to the limit, a search of these alone may miss them
+    plan = problem.search(lowest, is_timely, by_delta_v)
+    if plan is None:
+        # (nor are many, if the time is close to the least)
+        soonest = problem.search(lowest, lambda _: True, by_time)
+        if soonest is None or not is_timely(soonest, _ROUNDING[1]):
+            return None
+        axes = (soonest.semimajor_axis,)
+        plan = problem.search(lowest, is_timely, by_delta_v, axes) or soonest
+    return plan if is_cheap(plan, _ROUNDING[0]) else None
 
 
-def check_arguments(
+def check_arguments(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     eccentricity: float,
     initial: float,
     final: float,
     limits: dict[str, float | None],
     steps: int,
+    min_altitude: float = 0.0,
 ) -> None:
     """Checks the orbits and limits of a transfer (see `plan_transfer`)."""
     if eccentricity > MAX_ECCENTRICITY:
@@ -352,6 +379,8 @@ def check_arguments(
         )
     if final <= EARTH_MEAN_RADIUS:
         raise ValueError("the altitude must be positive")
+    if min_altitude < 0:
+        raise ValueError("min_altitude must not be negative")
     for name, value in limits.items():
         if value is not None and value <= 0:
             raise ValueError(f"{name} must be positive")

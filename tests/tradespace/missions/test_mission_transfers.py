@@ -10,6 +10,7 @@ import dataclasses
 import math
 import unittest
 import unittest.mock
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -46,7 +47,11 @@ from tatc.tradespace.missions.expectations import (
     ExactExpectationsError,
     exact_expectations,
 )
-from tatc.tradespace.missions.mission import Capability, MissionWindows
+from tatc.tradespace.missions.mission import (
+    Capability,
+    MissionWindows,
+    evaluate_phases,
+)
 from tatc.tradespace.missions.simulation._lives import Lives
 from tatc.tradespace.missions.transfers import check_transfers
 
@@ -803,6 +808,31 @@ class TestObservingTransfers(unittest.TestCase):
                 self.assertEqual(satellite.name, name)
                 if name == "0-0":
                     self.assertEqual(satellite.orbit, launch.transfers[0].orbit)
+
+    def test_windows(self):
+        """Windows further apart than the transfers take are warned of."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for years in (0.1, 0.5):  # (the last arrives after 0.53 years)
+                _plan(
+                    transfers=self.TRANSFERS,
+                    capability=_capability(_satellites(3), years),
+                )
+            # satellites that do not observe on the way need no windows then
+            _plan(capability=_capability(_satellites(3), 2.5))
+        with self.assertWarnsRegex(UserWarning, "shorter window_years"):
+            _plan(transfers=self.TRANSFERS, capability=_capability(_satellites(3), 2.5))
+
+    def test_one_window(self):
+        """Phases with satellites in transfer are not evaluated from observations of
+        their places."""
+        capability = _capability(_satellites(3), 0.25)
+        deployment = _plan(transfers=self.TRANSFERS, capability=capability)
+        phases = deployment.phases(capability.satellites)
+        with self.assertRaisesRegex(ValueError, "Capability.evaluate"):
+            evaluate_phases(phases, capability.observations, _count)
+        rows = evaluate_phases(phases[-1:], capability.observations, _count)
+        self.assertEqual(list(rows["count"]), [3])
 
     def test_failures(self):
         """A satellite that fails on the way stops observing."""

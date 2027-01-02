@@ -783,6 +783,28 @@ def _plan_transfers(deployment: Deployment) -> None:
                 deployment.planner.spare(index)
 
 
+def _check_windows(deployment: Deployment) -> None:
+    """Warns if the windows of a mission whose satellites observe in transfer miss even
+    the longest transfer, so that these orbits are evaluated at dates after it."""
+    windows = deployment.capability.windows
+    first = min(launch.time for launch in deployment.launches)
+    spans = [
+        (launch.time - first, arrival - first)
+        for launch in deployment.launches
+        if launch.transfers
+        for arrival in launch.arrivals
+    ]
+    start, end = max(spans, key=lambda span: span[1] - span[0], default=(0.0, 0.0))
+    interval = windows.mission_years / windows.count
+    dates = (np.arange(windows.count) + 0.5) * interval
+    if spans and not np.any((dates >= start) & (dates <= end)):
+        _warn(
+            f"satellites observe in transfer for at most {end - start:.2g} years, and "
+            + f"none of the windows of the mission, {interval:.2g} years apart, is "
+            + "during the longest transfer: give the plan shorter window_years"
+        )
+
+
 def _plan_servicing(deployment: Deployment) -> None:
     """Plans the travel of the servicers of a deployment, if it is computed, and checks
     that they can do what its policy asks of them."""
@@ -1087,6 +1109,8 @@ class DeploymentSchedule:
         deployment.upcoming.extend(manifest.upcoming)
         deployment.production.sort(key=lambda batch: batch.begin)
         deployment.launches.sort(key=lambda launch: (launch.time, launch.plane))
+        if transfers is not None and transfers.observe:
+            _check_windows(deployment)
         return deployment
 
     def _add_planes(

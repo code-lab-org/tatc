@@ -217,6 +217,36 @@ class TestManeuverPlanner(unittest.TestCase):
             (np.isin(plan.events["observed"] / _storm()["value"], [0, 1])).all()
         )
 
+    def test_greater_budget(self):
+        """Moves are chosen by what the satellites observe from where they drift to, so
+        that a greater budget does not give a worse plan."""
+        rng = np.random.default_rng(2)
+        angles = rng.uniform(0, 360, 2)
+        (satellite,) = _satellites(
+            1, right_ascension_ascending_node=angles[0], true_anomaly=angles[1]
+        )
+        satellite.instruments[0].field_of_regard = 45
+        decisions = [START + 3 * k * DAY for k in range(5)]
+        onsets = [START + 15 * x * DAY for x in np.sort(rng.uniform(0, 0.9, 25))]
+        events = gpd.GeoDataFrame(
+            {"onset": onsets, "expires": [onset + 1.5 * DAY for onset in onsets]},
+            geometry=[
+                Point(rng.uniform(-180, 180), rng.uniform(-45, 45)) for _ in onsets
+            ],
+            crs="EPSG:4326",
+        )
+        planner = ManeuverPlanner(
+            satellite,
+            events,
+            decisions,
+            START + 15 * DAY,
+            phases=6,
+            objective="events",
+        )
+        less, more = planner.plan(50), planner.plan(100)
+        self.assertGreater(less.value, less.baseline)
+        self.assertGreaterEqual(more.value, less.value)
+
     def test_looks_objective(self):
         """Every observation of an event counts."""
         plan = _planner(objective="looks").plan(200)
@@ -497,6 +527,8 @@ class TestManeuverPlanner(unittest.TestCase):
             ({"events": storm.drop(columns="onset")}, "onset column"),
             ({"events": _storm(onset=[None] * 5)}, "requires an onset"),
             ({"events": _storm(value=-1.0)}, "zero or positive"),
+            ({"events": _storm(value=np.inf)}, "finite"),
+            ({"events": _storm(expires=START)}, "before its onset"),
             (
                 {"events": storm.set_geometry([box(0, 0, 1, 1)] * 5, crs=4326)},
                 "at points",

@@ -41,10 +41,20 @@ from ....sizing import (
     plan_plane_change,
     plan_transfer,
 )
-from ._maneuver_search import TOLERANCE, Coverage, Layer, ManeuverObjective, Search
+from ._maneuver_search import (
+    TOLERANCE,
+    Coverage,
+    Layer,
+    ManeuverObjective,
+    Search,
+    is_better,
+)
 
 _SAME_PHASE = 1e-6
 """The difference of phases (degrees) of one place, for rounding."""
+
+_ROUNDS = 8
+"""The most searches of a plan, each with what the satellites of the last observe."""
 
 _MANEUVER_COLUMNS = [
     "satellite",
@@ -288,17 +298,23 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     plan may not be the best of all, but it is never of less value
     than that without maneuvers. Of plans of one value, it has the least delta-v.
 
+    A satellite arrives at the position of a place, but only near its node, which
+    drifts meanwhile, so that it does not pass over events quite as from the place
+    itself, by which moves are first compared. They are chosen again with what the
+    satellites observe from the orbits that they follow, until that changes no move, and
+    the best of these plans is given.
+
     A satellite that drifts higher sees farther with the same instrument, and a plan
     for the time in view may choose this for its oblique views near the horizon. Give
     the `min_elevation_angle` of the views that are of use.
 
     The satellites are taken to hold their altitude against drag from the first
     decision, the delta-v of which is not counted. They start from where their orbits
-    have them then, with the drag since their epochs, or on their repeat cycles. Their orbits may not change after the first decision, as
-    those of the satellites of another plan that still maneuver then. To plan again
-    from a time at which they are at their places, give the orbits that they have
-    then, without the maneuvers planned for later (the elements of
-    `get_mean_elements` at that time).
+    have them then, with the drag since their epochs, or on their repeat cycles. Their
+    orbits may not change after the first decision, as those of the satellites of
+    another plan that still maneuver then. To plan again from a time at which they are
+    at their places, give the orbits that they have then, without the maneuvers planned
+    for later (the elements of `get_mean_elements` at that time).
 
     A planner keeps the observations of each move, to plan for several budgets.
     The first plan takes the most time: some hundredths of a second for each move of
@@ -503,15 +519,21 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             for k, budget in enumerate(budgets)
         ]
         stay = [[0] * (len(self.times) - 1) for _ in names]
-        paths = Search(self._coverage, layers, budgets).run(restarts, seed)
-        baseline = self._follow(stay)
-        chosen = baseline if paths == stay else self._follow(paths)
+        chosen = self._follow(stay)
         # (in full, from the orbits followed one after another)
-        first = self._assess(baseline)
-        best = first if chosen is baseline else self._assess(chosen)
-        if best[1].sum() <= first[1].sum() + TOLERANCE:
-            best, chosen = first, baseline
-        observations, values = best
+        first = observations, values = self._assess(chosen)
+        tried, score = [stay], (float(values.sum()), 0.0)
+        for _ in range(_ROUNDS):
+            paths = Search(self._coverage, layers, budgets).run(restarts, seed)
+            if paths in tried:
+                break
+            tried.append(paths)
+            followed = self._follow(paths)
+            found = self._assess(followed)
+            new = float(found[1].sum()), -float(followed[1]["delta_v"].sum())
+            if is_better(new, score):
+                score, chosen, (observations, values) = new, followed, found
+            layers = self._correct(layers, paths, found[0])
         if observations is None:
             observations = collect_observations(
                 self._coverage.points, chosen[0], self.times[0], self.times[0]
@@ -543,6 +565,29 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             minlength=len(self._coverage.weights),
         )
         return observations, self._coverage.get_values(counts)
+
+    def _correct(
+        self,
+        layers: list[list[Layer]],
+        paths: list[list[int]],
+        observations: gpd.GeoDataFrame | None,
+    ) -> list[list[Layer]]:
+        """
+        Gets the moves with those of paths as the satellites that follow them observe:
+        not from the places themselves, but from where their last moves left them (near
+        these, but of other nodes, which drifted with them).
+        """
+        corrected = []
+        for satellite, moves, path in zip(self.satellites, layers, paths):
+            own = observations
+            if own is not None:
+                own = own[own["satellite"] == satellite.name]
+            corrected.append([])
+            for k, (layer, move) in enumerate(zip(moves, zip([0, *path[:-1]], path))):
+                rows = layer.rows.copy()
+                rows[move] = self._coverage.add(own, *self._get_period(k))
+                corrected[-1].append(Layer(layer.costs, rows))
+        return corrected
 
     def _get_moves(self, index: int, budget: float) -> list[Layer]:
         """

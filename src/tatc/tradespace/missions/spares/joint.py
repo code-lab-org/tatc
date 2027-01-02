@@ -324,7 +324,9 @@ def evaluate_joint_spares(
 
     The fill rates of the parking orbits are not the study's, which are far too high for
     large launches of few constellations. They count the orders of each plane, once every
-    so many failures, and are somewhat low if these orders are large: compare
+    so many failures, and are somewhat low if these orders are large. With several parking
+    orbits, they are somewhat high, and far too high for a constellation of few planes, whose
+    orders do not spread over the orbits as the model takes them to. Compare
     constellations that share launches with each of them alone in a `JointSupplyChain`, and
     check policies with `simulate_joint_spares`. The model assumes that few orders find no
     spares in the parking orbits. Simulate the policy otherwise, and for spares that fail
