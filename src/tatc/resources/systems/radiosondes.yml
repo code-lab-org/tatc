@@ -1,0 +1,41 @@
+id: radiosondes
+name: Global radiosonde network
+aliases: [radiosondes, upper-air network, IGRA, weather balloons]
+system_class: surface_network
+selection: The fixed upper-air stations of the world's weather services that launch radiosondes, balloon-borne instruments which measure profiles of temperature, humidity, and wind from the surface to the stratosphere, and whose soundings reach NOAA's Integrated Global Radiosonde Archive (IGRA), for weather forecasting and climate studies.
+operator: National meteorological services (archive by NOAA National Centers for Environmental Information)
+stations:
+  file: radiosondes.csv
+  as_of: 2026-12-31
+  provenance:
+    kind: measured
+    source: validate_system_radiosondes.py --fit, the fixed stations of NOAA's Integrated Global Radiosonde Archive (IGRA) version 2.2 with at least 2 soundings of the temperature and humidity of the lowest 300 hPa (3 levels or more of each) in the 61 days ending on the archive's last day, at the positions and elevations of its station list (or, where it has none, the ground elevation of the Copernicus DEM GLO-30)
+    platforms: [radiosondes]
+    period: "2026-12-31"
+default_configuration: station
+configurations:
+  station:
+    grade: siting
+    description: Each station's launch site as an in-situ instrument near the ground, where its soundings start, representing a disk about the station.
+    height: 1.5
+    instruments:
+      - type: in_situ
+        parameters:
+          name: Radiosonde
+          radius: 50000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a sounding represents (a radius of 50 km), not a property of the radiosonde; it depends on the variable, the height, the weather, and the time of day, so give the radius for the variable of a study when building stations (build(radius=...))
+    provenance:
+      height:
+        kind: placeholder
+        source: A sounding starts from the surface observation at the launch site, here at a nominal 1.5 m above the table's ground elevation, and rises to the stratosphere; the height sets only the altitude of the in-situ instrument, whose footprint does not depend on it
+limitations:
+  - The stations are in-situ instruments at the surface, and do not represent the profile of a sounding, nor the drift of the balloon, which is small in the boundary layer but reaches tens of kilometers or more in the upper troposphere and stratosphere.
+  - Stations launch at most a few times a day, nominally at 00 and 12 UTC at most stations, so each longitude is observed at nearly the same local times every day. The catalog does not hold the launch times, and the analyses take the stations to observe at any time (or at those given, as for collect_surface_track with times); take the launch times of a study from the archive.
+  - Launch schedules change. Many stations launch once a day or less, and from about March to October of 2026, 23 of the 87 stations of the United States launched mostly at 18 UTC instead of 12 UTC.
+  - The table lists the stations with soundings in November and December of 2026, and includes those that launched as rarely as twice, and those that stopped in those months. Of 36 stations of many countries, most of which launched daily, the archive had no soundings after 30 November by the end of December, probably because it adds theirs by the month; stations whose soundings are not exchanged internationally, or not archived by IGRA, are left out.
+  - Ships and other mobile stations are left out, as are stations that launch only pilot balloons, which measure winds alone.
+  - The positions are not tested against an independent source. The elevations are those of the archive's station list, whose vertical datum is not stated, and may be those of the barometer or the launch site rather than of the ground. They differ from the Copernicus DEM's by a median of 2.7 m, but by more than 50 m at 25 of the 641 stations compared, whose position or elevation in the archive may be wrong. Those of the stations without one in the list (most of China's) are of the Copernicus DEM, above the EGM2008 geoid.
+  - The footprint of each station's in-situ instrument is a disk of an assumed radius.
