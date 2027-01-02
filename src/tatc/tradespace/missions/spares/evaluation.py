@@ -83,6 +83,13 @@ def evaluate_spares(
     planes' orders, by Little's law, with parking orbits) are held only if
     `SparesCost.hold_drifting`.
 
+    Orders of one (`SparesPolicy.order`, or `parking_order` of a parking orbit) have the
+    exact fill rates and stocks of Poisson failures, where the study's equations have far
+    fewer spares: an order may arrive before one placed sooner, so that only the mean lead
+    time matters (Palm's theorem). Larger orders are still taken to arrive in turn. Their
+    fill rates are thus too low if the wait for a launch is random and longer than the
+    time between orders: simulate such policies (see `simulate_spares`).
+
     Servicers may also repair satellites that fail in orbit, which become spares of
     their planes once they are (`servicing`, whose refueling is not modeled), as in
     Kim, Sung, Hwang, and Ahn (2026, "On-Orbit Servicing-Integrated Maintenance

@@ -53,11 +53,11 @@ def _get_repaired_echelon(
 
     The failures of a lead time less the spares repaired in it have a Skellam
     distribution (Eq. 12 of Kim et al., 2026), found from its characteristic function:
-    its Bessel functions underflow for many failures of which few are repaired. The inventory position before it is that
-    of a random walk, which rises with repairs and falls with failures, and is raised by
-    an order at the reorder point: a number equally often each of the `order` ones above
-    the reorder point, as without repairs, and a geometric number of repaired spares
-    beyond it, which the study leaves out.
+    its Bessel functions underflow for many failures of which few are repaired. The
+    inventory position before it is that of a random walk, which rises with repairs and
+    falls with failures, and is raised by an order at the reorder point: a number equally
+    often each of the `order` ones above the reorder point, as without repairs, and a
+    geometric number of repaired spares beyond it, which the study leaves out.
     """
     mean = rate * times
     spread = 10 * math.sqrt(float(mean.max()) * (1 + repaired)) + 10
@@ -112,22 +112,43 @@ def get_ground_times(chain: SupplyChain) -> tuple[np.ndarray, np.ndarray]:
     return chain.procurement_years + chain.launch_wait_years * nodes, weights
 
 
+def _get_launch_times(chain: SupplyChain, order: int) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the nodes and weights of a quadrature over the lead times of orders of a number
+    of units from the ground (see `get_ground_times`), or only their mean for orders of
+    one. Each of these follows a demand, and may arrive before others: of Poisson demands,
+    as many are then on order as there are demands in a mean lead time, whatever its
+    distribution (Palm's theorem).
+    """
+    if order == 1:
+        mean = chain.procurement_years + chain.launch_wait_years
+        return np.array([mean]), np.ones(1)
+    return get_ground_times(chain)
+
+
 def _get_echelon(
     order: int, reorder: int, rate: float, times: np.ndarray, weights: np.ndarray
-) -> tuple[float, float]:
+) -> tuple[float, float, float, float]:
     """
-    Gets the fill rate (Eq. 6) and mean stock (Eq. 7) of an (s, Q) policy
-    with Poisson demands of a rate (each year) over lead times (the nodes
-    and weights of a quadrature), each kept at least 0.
+    Gets the fill rate and the mean stock of an (s, Q) policy with Poisson demands of a
+    rate (each year) over lead times (the nodes and weights of a quadrature), and the
+    demands that wait and the share of the time without stock (see `_get_backorders`).
+
+    The fill rate (Eq. 6) and the mean stock (Eq. 7) are those of the study, each kept at
+    least 0, but for what these leave out: the fill rate of orders of one, and the stock
+    if orders are only made once demands wait, or of one, are those of the distribution of
+    the demands.
     """
+    waiting, empty = _get_backorders(order, reorder, rate, times, weights)
+    stock = order / 2 + reorder - rate * float(weights @ times) + 0.5
+    if order == 1:
+        return 1 - empty, max(stock + waiting, 0.0), waiting, empty
+    if reorder < 0:
+        stock += waiting
     shortage = float(
         weights @ get_shortage(max(reorder, 0), rate * times) - min(reorder, 0)
     )
-    lead = float(weights @ times)
-    return (
-        max(0.0, 1 - shortage / order),
-        max(0.0, order / 2 + reorder - rate * lead + 0.5),
-    )
+    return max(0.0, 1 - shortage / order), max(0.0, stock), waiting, empty
 
 
 def get_parking_times(
@@ -179,7 +200,9 @@ def get_aging_stocks(
     """
     aging, count = chain.spare_failure_rate, policy.parking_orbits
     replaced = chain.plane_failures * (1 - repaired)
-    ground_times = get_ground_times(chain)
+    ground_times = _get_launch_times(
+        chain, policy.order if transfers is None else policy.parking_order
+    )
     launch = chain.procurement_years, chain.launch_wait_years
     plane = AgingStock(
         lowest=policy.reorder + 1,
@@ -283,9 +306,7 @@ def get_plane_stocks(
     rate = chain.plane_failures
     if repaired > 0:
         return _get_repaired_echelon(policy, rate, times, weights, repaired)
-    fill, stock = _get_echelon(policy.order, policy.reorder, rate, times, weights)
-    shortage, _ = _get_backorders(policy.order, policy.reorder, rate, times, weights)
-    return fill, stock, shortage
+    return _get_echelon(policy.order, policy.reorder, rate, times, weights)[:3]
 
 
 def get_mean_stocks(
@@ -299,15 +320,16 @@ def get_mean_stocks(
     shortages of their orders (Eqs. 5 to 7).
     """
     replaced = chain.plane_failures * (1 - repaired)
-    times, weights = get_ground_times(chain)
+    times, weights = _get_launch_times(chain, policy.order)
     fill, parking_stock, outage = 1.0, 0.0, 0.0
     if transfers is not None:
+        times, weights = _get_launch_times(chain, policy.parking_order)
         # (the orders of planes of each parking orbit)
         rate = replaced * chain.planes / policy.order / policy.parking_orbits
-        levels = policy.parking_order, policy.parking_reorder, rate, times, weights
-        fill, orders = _get_echelon(*levels)
+        fill, orders, _, outage = _get_echelon(
+            policy.parking_order, policy.parking_reorder, rate, times, weights
+        )
         parking_stock = orders * policy.order  # satellites
-        _, outage = _get_backorders(*levels)
         times, weights = get_parking_times(transfers, policy.parking_orbits, fill)
     lead = float(weights @ times)
     plane_fill, plane_stock, shortage = get_plane_stocks(

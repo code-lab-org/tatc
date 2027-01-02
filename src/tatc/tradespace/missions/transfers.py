@@ -76,7 +76,9 @@ class MissionTransfers:
     its stages) operate from their launch, and observe from their transfer orbits
     on the way: the phases of the mission are then evaluated with these orbits, at
     the dates of its windows, which the plan must have (see
-    `MissionPlan.window_years`).
+    `MissionPlan.window_years`). These should be several in the time of a
+    transfer: a warning tells if none is during the longest, whose orbit would then be
+    evaluated at a date after the satellite arrives.
 
     With a `delta_v`, the time to reconfigure a constellation (see
     `Stage.transfer_years`) and for a spare in orbit to take the place of a
@@ -108,8 +110,8 @@ class MissionTransfers:
             `None` to wait in the injection orbit for the least.
         delta_v (float | None): The most delta-v (meters per second) of each
             later transfer of a satellite (into the planes of a stage, of a spare,
-            or along its plane), or `None` if the plan has no transfers to compute. A satellite
-            is sized for as many of them as it may make.
+            or along its plane), or `None` if the plan has no transfers to compute. A
+            satellite is sized for as many of them as it may make.
         acceleration (float | None): The acceleration (meters per second squared)
             of continuous thrust, or `None` for impulses.
         min_altitude (float): The least altitude (meters) at which to drift.

@@ -32,7 +32,7 @@ from scipy.sparse import csr_array
 
 from ...hashing import digest
 from ..ordering import OrderPolicy, OrderState, PlaneOrder, ReorderRule
-from ..resupply import SparesPolicy
+from ..resupply import SparesPolicy, set_counts
 from .stocking import (
     MOST_STATES,
     StockTable,
@@ -501,8 +501,8 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         discount_rate (float): The annual discount rate.
         review_years (float): The time between reviews.
         max_spares (int): The most spares in orbit and on order, beyond the satellites
-            missing. A warning tells if the best policy is at this limit, as others that
-            it leaves out may then cost less.
+            missing. A warning tells if the best policy is likely to reach this limit, as
+            others that it leaves out may then cost less.
         max_order (int | None): The most satellites ordered at a review, or `None` for
             those of a launch.
         max_ground (int): The most satellites on the ground and in production, or 0 to
@@ -573,6 +573,10 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         for name in ("years", "review_years"):
             if not getattr(self, name) > 0:
                 raise ValueError(f"{name} must be positive")
+        set_counts(self, "satellites", "max_spares", "max_ground")
+        for name in ("launch_capacity", "max_order"):
+            if getattr(self, name) is not None:
+                set_counts(self, name)
         if self.satellites < 1 or self.max_spares < 0:
             raise ValueError("a plane needs satellites, and max_spares not negative")
         if not 0 <= self.launch_failure < 1:
@@ -714,15 +718,37 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             len(_METRICS),
         )
 
-    def _warn(self, most: int) -> None:
-        """Warns if the best policy has the most spares that the model allows."""
-        if most >= self.max_spares:
+    def _warn(self, most: int, chance: float = 0.0) -> None:
+        """Warns if the best policy has the most spares that the model allows, or has
+        them on order during the mission with a probability."""
+        if most >= self.max_spares or chance > _LIKELY:
             warnings.warn(
-                f"the best policy has max_spares ({self.max_spares}) spares, and may "
-                + "cost less with more: increase max_spares, unless a plane cannot "
-                + "have more",
+                f"the best policy has max_spares ({self.max_spares}) spares in orbit "
+                + "and on order, and may cost less with more: increase max_spares, unless "
+                + "a plane cannot have more",
                 stacklevel=3,
             )
+
+    def _get_spares_chance(
+        self, table: OrderTable | StockTable, spares: int, ground: int = 0
+    ) -> float:
+        """Gets the probability that a policy has the most spares that the model allows,
+        in orbit and on order, at any review, from those in orbit and on the ground at
+        the start."""
+        problem = self._get_problem()
+        if isinstance(table, StockTable):
+            decisions, flight = (table.launches, table.purchases), self.flight
+        else:
+            launches = table.orders[..., None]  # (with none on the ground)
+            decisions, flight = (launches, np.zeros_like(launches)), self.lead
+        return compute_full_chance(
+            problem["transitions"],
+            decisions,
+            (self.satellites + spares, ground),
+            flight,
+            problem["arrivals"],
+            in_orbit=True,
+        )
 
     def _warn_ground(self, plan: OrderPlan) -> None:
         """Warns if the limit of the satellites on the ground and in production is likely
@@ -830,7 +856,8 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             OrderPlan: the orders, and their expected results
         """
         plan = self._get_stock_plan() if self.max_ground else self._get_plan(None)
-        self._warn(plan.spares)
+        start = plan.spares, plan.ground_spares
+        self._warn(plan.spares, self._get_spares_chance(plan.table, *start))
         if self.max_ground:
             self._warn_ground(plan)
         return plan
@@ -857,8 +884,18 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
 
         Raises:
             ValueError: If it orders, or launches with the plane, more satellites than
-                the model allows, or launches those on the ground in another time.
+                the model allows, launches those on the ground in another time, or has
+                another time between its reviews.
         """
+        reviews = getattr(policy, "review_years", None)
+        if reviews is not None and not any(
+            math.isclose(reviews, years, rel_tol=1e-6)
+            for years in (self.review_years, self.years / self.periods)
+        ):
+            raise ValueError(
+                f"the policy is reviewed every {reviews} years, and the model every "
+                + f"{self.review_years} (see review_years)"
+            )
         rule = policy.rule if isinstance(policy, OrderPolicy) else policy
         keeps = self.max_ground > 0 and not isinstance(
             rule, (ReorderRule, SparesPolicy)

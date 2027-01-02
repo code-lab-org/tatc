@@ -253,18 +253,20 @@ class Storage:
 
     def discover(
         self, time: float, place: Destination, spare: StoredSpare | None
-    ) -> None:
+    ) -> bool:
         """A spare of a plane (or another place) is known to have failed, or all of those
-        that did, as the plane needs one and has none (but for those on their way)."""
+        that did, as the plane needs one and has none (but for those on their way):
+        returns whether any is found that waited."""
         if spare in self.coming[place]:
             arrival, ordered = self.coming[place].pop(spare)
             self.simulation.spares.miss(time, place, arrival, ordered)
-            return
+            return False
         found = [k for k in self.unknown[place] if spare is None or k is spare]
         for item in found:
             self.unknown[place].remove(item)
         if found:
             self.simulation.spares.replace(time, place, len(found), spare is None)
+        return bool(found)
 
     def retire(self, place: Destination) -> None:
         """The spares of a plane are no longer needed."""

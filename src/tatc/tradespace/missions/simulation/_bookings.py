@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..events import Launch
 from ..mission import Failure
+from ..transfers import to_years
 from ._state import Destination, Part
 
 if TYPE_CHECKING:
@@ -75,9 +76,8 @@ class Bookings(Part):
         returning whether it is to arrive."""
         kind = self.deployment.planes[plane].kind
         if self.ground.get(kind, 0) > 0:
-            launched, operating = self._get_use(plane, time)
-            arrives = operating < self.end or self.deployment.schedule.sustained
-            if launched < self.end and not arrives:
+            _, operating = self._get_use(plane, time)
+            if operating >= self.end and not self.deployment.schedule.sustained:
                 return False  # (it would arrive after the mission, as any other)
             self.ground[kind] -= 1
             self._book(plane, kind, time, ("slot", position, "ground"))
@@ -85,7 +85,7 @@ class Bookings(Part):
                 ready = self._produce(time, kind, "spare")
                 if ready is not None:
                     self.simulation.schedule(ready, self._on_stock, kind, 1)
-            return arrives
+            return True
         ready = self._produce(time, kind, "restoration", plane)
         if ready is not None:
             self._book(plane, kind, ready, ("slot", position, "production"))
@@ -101,11 +101,47 @@ class Bookings(Part):
     def on_booking(self, time: float, booking: Booking) -> None:
         """A launch is due, which is open to more until it flies."""
         key = (1, booking.destination.index, booking.order)
-        if self.simulation.launches.clear(time, key, booking):
+        if not any(self._get_targets(booking)):
+            self.simulation.launches.manifest.rebook(time, None)
+            self._cancel(time, booking)
+        elif self.simulation.launches.clear(time, key, booking):
             self.fly(time, booking)
 
+    def carries(self, plane: int, position: int) -> bool:
+        """Whether a launch that is yet to fly carries a restoration of a position."""
+        return any(
+            item[:2] == ("slot", position)
+            for booking in self.open.get(self.simulation.planes[plane], ())
+            for item in booking.items
+        )
+
+    def _get_targets(self, booking: Booking) -> list[tuple[int, int] | None]:
+        """Gets the plane and position to which each satellite of a launch goes, as of
+        planned launches: from a plane retired since it was booked, those of the
+        satellites moved from there, if any (see `Simulation.target`), and none for
+        its spares (which are of the first position, as those of parking orbits)."""
+        plane = booking.plane
+        if booking.destination.parking is not None:
+            return [(plane, 0)] * len(booking.items)
+        spare = None if plane in self.simulation.retired else (plane, 0)
+        return [
+            spare if item[0] == "spare" else self.simulation.target(plane, item[1])
+            for item in booking.items
+        ]
+
+    def _cancel(self, time: float, booking: Booking) -> None:
+        """A launch to a plane retired meanwhile does not fly, and its satellites stay
+        on the ground."""
+        self.open[booking.destination].remove(booking)
+        self._on_stock(time, booking.kind, len(booking.items))
+
     def fly(self, time: float, booking: Booking) -> bool:
-        """A launch of restorations or spares flies."""
+        """A launch of restorations or spares flies, unless none of its satellites has
+        a place to go to."""
+        targets = self._get_targets(booking)
+        if not any(targets):
+            self._cancel(time, booking)
+            return False
         key = (1, booking.destination.index, booking.order)
         self.open[booking.destination].remove(booking)
         failed = self.simulation.launches.fails(*key)
@@ -140,37 +176,52 @@ class Bookings(Part):
             return True
         if failed and self.simulation.stocks is not None:
             self.simulation.stocks.lose(time, booking.plane, len(booking.items))
-        years = self._get_transfer_years(
-            booking.plane,
-            [0 if item[0] == "spare" else item[1] for item in booking.items],
-        )
-        for item, transfer in zip(booking.items, years):
-            if booking.plane in self.simulation.retired:
-                break  # (to a retired plane)
+        years = self._get_flight_years(time, booking, targets)
+        for item, target, transfer in zip(booking.items, targets, years):
+            if target is None:
+                continue  # (to a retired plane)
             if item[0] == "spare":
                 if not failed:
                     self.simulation.spares.launch(
                         time, time + transfer, booking.plane, 1, ordered=True
                     )
                 continue
-            _, position, source = item
-            slot = self.slots[booking.plane, position]
             if failed:
-                slot.pending = False
-                self.history.failures.append(
-                    Failure(time, booking.plane, position, "launch")
-                )
-                if self.policy.restore:
+                slot = self.slots[target]
+                if target[0] == booking.plane:
+                    slot.pending = False
+                self.history.failures.append(Failure(time, *target, "launch"))
+                # (that of a plane retired may be requested, or ordered, already)
+                if self.policy.restore and not slot.pending:
                     self.simulation.request(
-                        time + max(self.policy.detection_years, 1e-6),
-                        booking.plane,
-                        position,
+                        time + max(self.policy.detection_years, 1e-6), *target
                     )
             else:
-                self.simulation.send(
-                    time, time + transfer, booking.plane, position, source
-                )
+                self.simulation.send(time, time + transfer, *target, item[2])
         return True
+
+    def _get_flight_years(
+        self,
+        time: float,
+        booking: Booking,
+        targets: Sequence[tuple[int, int] | None],
+    ) -> list[float]:
+        """The time in which each satellite of a launch reaches where it goes (see
+        `_get_targets`)."""
+        plane, planner = booking.plane, self.deployment.planner
+        if plane not in self.simulation.retired:
+            return self._get_transfer_years(
+                plane, [target[1] for target in targets if target is not None]
+            )
+        if planner is None or planner.transfers.injection_altitude is None:
+            return [0.0] * len(targets)
+        # (by the date, as the launch may go to several planes)
+        places = [target for target in targets if target is not None]
+        flights = dict(zip(places, planner.inject(places, time - self.begin)))
+        return [
+            0.0 if target is None else to_years(flights[target].duration)
+            for target in targets
+        ]
 
     def _get_transfer_years(self, plane: int, positions: Sequence[int]) -> list[float]:
         """The time in which each satellite of a launch of restorations reaches

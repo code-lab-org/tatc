@@ -42,6 +42,12 @@ class Window(NamedTuple):
     """The argument of latitude (degrees, unwrapped) at which a satellite of the
     orbit is nearest to the place, at each time."""
 
+    def clip(self, start: float, end: float) -> Window:
+        """Gets the part of the window from a start to an end (seconds) within it."""
+        inside = (self.seconds > start) & (self.seconds < end)
+        seconds = np.concatenate([[start], self.seconds[inside], [end]])
+        return Window(seconds, np.interp(seconds, self.seconds, self.latitudes))
+
 
 @dataclass(frozen=True)
 class Ground:
@@ -190,9 +196,7 @@ class Ground:
                 first, last = max(seconds[0], start), min(seconds[-1], end)
                 if last <= first:
                     continue
-                inside = (seconds > first) & (seconds < last)
-                times = np.concatenate([[first], seconds[inside], [last]])
-                windows.append(Window(times, np.interp(times, seconds, latitudes)))
+                windows.append(Window(seconds, latitudes).clip(first, last))
         return sorted(windows, key=lambda window: float(window.seconds[0]))
 
 

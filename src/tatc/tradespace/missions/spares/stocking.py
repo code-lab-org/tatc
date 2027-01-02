@@ -170,10 +170,12 @@ def compute_full_chance(
     start: tuple[int, int],
     flight: int = 1,
     arrivals: np.ndarray | None = None,
+    in_orbit: bool = False,
 ) -> float:
     """
     Computes the probability that a stock is at its limit of satellites on the ground
-    and in production at any review, once it has launched and bought some.
+    and in production (or in orbit and on their way there) at any review, once it has
+    launched and bought some.
 
     Args:
         transitions (numpy.ndarray): The probability that the stock in orbit falls from
@@ -185,6 +187,9 @@ def compute_full_chance(
         flight (int): The periods from a launch to its arrival.
         arrivals (numpy.ndarray | None): The probability that each number of satellites
             (columns) arrives of each number launched (rows), or `None` if all do.
+        in_orbit (bool): Whether the limit is that of the satellites in orbit, and on
+            their way there, rather than on the ground. A stock without any on the
+            ground, which launches those that it orders, has a limit of none there.
 
     Returns:
         float: the probability
@@ -212,8 +217,11 @@ def compute_full_chance(
     for launched, added in zip(launches, purchases):
         states = np.nonzero(chance)
         chances, launch, buy = chance[states], launched[states], added[states]
-        ground, building = states[slots + 1] - launch, [*states[slots + 2 :], buy]
+        ground = np.maximum(states[slots + 1] - launch, 0)
+        building = [*states[slots + 2 :], buy]
         most = ground + sum(building) >= grounds - 1
+        if in_orbit:
+            most = sum(states[: slots + 1]) + launch >= levels - 1
         full += float(chances[most].sum())
         # (each history counts once)
         chances = np.where(most, 0.0, chances)

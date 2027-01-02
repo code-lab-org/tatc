@@ -866,10 +866,11 @@ def evaluate_phases(
 
     Raises:
         ValueError: If satellites of a phase are away from their places (see
-            `Phase.shifts`), where the observations are not, or have lost an instrument
-            (see `Phase.lost`) of observations that do not name theirs.
+            `Phase.shifts`) or on their way there (see `Phase.transfers`), where the
+            observations are not, or have lost an instrument (see `Phase.lost`) of
+            observations that do not name theirs.
     """
-    if any(phase.shifts for phase in phases):
+    if any(phase.shifts or phase.transfers for phase in phases):
         raise ValueError(
             "satellites away from their places need the observations of a capability "
             + "(see Capability.evaluate)"

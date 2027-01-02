@@ -332,6 +332,7 @@ def plan_transfer(
         final,
         {"delta_v": delta_v, "duration": seconds, "acceleration": acceleration},
         steps,
+        min_altitude,
     )
     if not 0 <= active.inclination + inclination_change <= 180:
         raise ValueError("the final inclination must be from 0 to 180 degrees")
@@ -451,7 +452,9 @@ def plan_transfer_to(
             the least delta-v. With neither, the satellite drifts in its
             initial orbit.
         acceleration (float | None): The acceleration (meters per second
-            squared) of continuous thrust, or `None` for impulses.
+            squared) of continuous thrust, or `None` for impulses. It does not
+            change the inclination, which must be within 0.001 degrees of that of
+            the place.
         min_altitude (float): The least altitude (meters) at which to drift.
 
     Returns:
@@ -476,6 +479,9 @@ def plan_transfer_to(
     # (from the plane of the place, first to the position alone, which takes far
     # less than a drift of its node)
     changes = [node - 360, node]
+    # (nor does a satellite by continuous thrust change an inclination that differs as
+    # little as drag makes it)
+    same = TOLERANCE if acceleration is None else SAME_INCLINATION
     if min(node, 360 - node) <= _PLACE_TOLERANCE:
         changes.insert(0, None)
     plans, errors = [], []
@@ -487,7 +493,7 @@ def plan_transfer_to(
                 altitude=float(final.get_semimajor_axis()) - EARTH_MEAN_RADIUS,
                 node_change=node_change,
                 phase_change=final_latitude - latitude,
-                inclination_change=0.0 if abs(change) < TOLERANCE else change,
+                inclination_change=0.0 if abs(change) < same else change,
                 delta_v=delta_v,
                 duration=duration,
                 acceleration=acceleration,

@@ -88,6 +88,8 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         expires = np.full(len(events), horizon)
         if "expires" in events.columns:
             given = self._get_seconds(events["expires"])
+            if (given < onsets).any():
+                raise ValueError("an event expires before its onset")
             expires = np.where(np.isnan(given), horizon, given)
         # (an event that is over before the first decision, or begins after the
         # end, has no time)
@@ -96,8 +98,10 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         values = np.ones(len(events))
         if "value" in events.columns:
             values = events["value"].to_numpy(dtype=float)
-            if not (values >= 0).all():
-                raise ValueError("the values of events must be zero or positive")
+            if not ((values >= 0) & np.isfinite(values)).all():
+                raise ValueError(
+                    "the values of events must be finite, and zero or positive"
+                )
         if objective == "time":
             # the steps whose middles are within each event
             self.first = np.ceil(self.onsets / self.step - 0.5).astype(int)

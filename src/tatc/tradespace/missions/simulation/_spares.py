@@ -119,8 +119,9 @@ class Spares(Part):
             for item in spares:
                 self.simulation.services.keep(plane, item)
         self.park(time, plane, count)
-        if self.simulation.stocks is not None:
-            self.simulation.stocks.fill(time, plane)
+        stocks = self.simulation.stocks
+        if stocks is not None and stocks.fill(time, plane):
+            stocks.order(time, plane)
 
     def use(self, time: float, plane: int, position: int) -> None:
         """A spare of a plane starts to drift to the place of a failed satellite."""
@@ -170,9 +171,10 @@ class Spares(Part):
         self, time: float, place: Destination, count: int, needed: bool = False
     ) -> None:
         """Spares of a plane (or parking orbit) are known to have failed, in place of
-        which its policy may order others (which it does anyway once one is needed, if it
-        orders at reorder points), unless the plane has (or awaits) as many as it is to
-        have, such as with a satellite that was not needed."""
+        which its policy may order others (if it orders at reorder points and one is
+        needed, only after the places that wait are filled, see `Stocks.fill`), unless
+        the plane has (or awaits) as many as it is to have, such as with a satellite that
+        was not needed."""
         plane, stocks = place.plane, self.simulation.stocks
         if plane is None:
             stocks.order_parking(time, place.parking)
@@ -193,11 +195,10 @@ class Spares(Part):
 
     # --- spares that age
 
-    def discover(self, time: float, place: Destination) -> None:
+    def discover(self, time: float, place: Destination) -> bool:
         """The spares of a plane (or parking orbit) that failed are known, as it needs
-        them."""
-        if self.storage is not None:
-            self.storage.discover(time, place, None)
+        them: returns whether there are any."""
+        return self.storage is not None and self.storage.discover(time, place, None)
 
     def count_unknown(self, place: Destination) -> int:
         """The spares of a plane (or parking orbit) that failed without it being known

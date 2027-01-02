@@ -448,6 +448,40 @@ class TestPlanTransfer(unittest.TestCase):
                 ).dt.total_seconds()
                 self.assertLess(errors.abs().max(), 0.01)
 
+    def test_close_limits(self):
+        """Limits within which few drifts are do not hide the transfers that are."""
+        orbit = circular(500e3, 51.6)
+        duration = timedelta(days=5, hours=13, minutes=50)
+        least = plan_transfer(orbit, START, phase_change=60, duration=duration)
+        for delta_v in (10.2, 12, least.delta_v):
+            found = plan_transfer(
+                orbit, START, phase_change=60, duration=duration, delta_v=delta_v
+            )
+            self.assertAlmostEqual(found.delta_v, least.delta_v)
+        with self.assertRaises(ValueError):
+            plan_transfer(orbit, START, phase_change=60, duration=duration, delta_v=9.9)
+        # the least time, or just above it
+        soonest = plan_transfer(orbit, START, phase_change=60, delta_v=1e4).duration
+        for margin in (timedelta(0), timedelta(seconds=1)):
+            found = plan_transfer(
+                orbit, START, phase_change=60, duration=soonest + margin
+            )
+            self.assertLessEqual(found.duration, soonest + margin + DAY / 1e6)
+
+    def test_own_limits(self):
+        """A transfer is within its own delta-v and time, whatever their rounding."""
+        orbit = circular(500e3, 51.6)
+        for options in ({"altitude": 600e3}, {"altitude": 720e3, "node_change": -20}):
+            first = plan_transfer(orbit, START, **options)
+            for limits in (
+                {"duration": first.duration},
+                {"delta_v": first.delta_v},
+                {"duration": first.duration, "delta_v": first.delta_v},
+            ):
+                with self.subTest(options=options, limits=limits):
+                    found = plan_transfer(orbit, START, **options, **limits)
+                    self.assertLess(found.delta_v, first.delta_v + 1e-5)
+
     def test_unreachable(self):
         """
         Tests the errors of changes that no transfer reaches.
@@ -638,6 +672,22 @@ class TestTransferTo(unittest.TestCase):
                 misses = get_misses(transfer, target)
                 self.assertLess(abs(misses[0]), 0.75)
                 self.assertLess(abs(misses[1]), 0.05)
+
+    def test_thrust_with_drag(self):
+        """Satellites whose inclinations drag changed apart move by continuous thrust,
+        but not to another inclination."""
+
+        def decaying(latitude, inclination=51.6):
+            orbit = circular(500e3, inclination, true_anomaly=latitude).to_gp_orbit()
+            element = orbit.elements[0].model_copy(update={"bstar": 1e-4})
+            return orbit.model_copy(update={"elements": [element]})
+
+        start, options = START + 3 * DAY, {"delta_v": 15, "acceleration": THRUST}
+        transfer = plan_transfer_to(decaying(0), decaying(40), start, **options)
+        self.assertLessEqual(transfer.delta_v, 15)
+        self.assertLess(transfer.duration, 5 * DAY)
+        with self.assertRaisesRegex(ValueError, "inclination"):
+            plan_transfer_to(decaying(0), decaying(40, 51.7), start, **options)
 
     def test_same_orbit(self):
         """
