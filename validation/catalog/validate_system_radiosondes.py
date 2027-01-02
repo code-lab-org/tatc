@@ -4,8 +4,9 @@ independent DEM and the stations launching, as of the last day of NOAA's
 Integrated Global Radiosonde Archive (IGRA) on the day of the run.
 
 * Siting: the table's ground elevations compared with those of the Copernicus
-  DEM GLO-30 at its positions, for the stations with an elevation in IGRA's list
-  (the DEM gives the others'). IGRA's positions and elevations are those of the
+  DEM GLO-30 at its positions, for the stations whose elevation was in IGRA's list
+  when the table was built (the DEM gave the others', which `DEM_ELEVATIONS`
+  lists). IGRA's positions and elevations are those of the
   WMO's station metadata (OSCAR/Surface), and no independent source gives those
   of the whole network, so the positions are not tested; an elevation far from
   the DEM's shows a station whose position or elevation is wrong.
@@ -15,7 +16,10 @@ Integrated Global Radiosonde Archive (IGRA) on the day of the run.
   archive, recall measures the stations that began (or resumed) launching since
   the table's snapshot, and precision the table's stations that stopped, so a
   test is held out from the snapshot by `MIN_HOLDOUT_GAP_DAYS` and the
-  `REPORTING_DAYS`.
+  `REPORTING_DAYS`. Those always include a whole calendar month, as the archive
+  seems to add the soundings of some stations by the month: in the archives
+  ending on 28 and 31 December 2026, those of 36 stations of many countries, most
+  launching daily, ended on 30 November.
 
 A sounding of the boundary layer has at least `MIN_LEVELS` levels of temperature
 and of humidity within `LOW` of the pressure of its first level, which leaves
@@ -25,7 +29,8 @@ With `--fit`, it builds the table instead
 (`resources/systems/tables/radiosondes.csv`): each such station, by its IGRA
 identifier (whose first two letters are its FIPS country code, and whose last
 five digits are its WMO number), at the position and elevation of IGRA's list, or
-the elevation of the Copernicus DEM where the list has none.
+the elevation of the Copernicus DEM where the list has none (whose identifiers it
+writes to `DEM_ELEVATIONS`, so that no test compares the DEM with itself).
 It prints the hours of the launches, which the catalog does not hold.
 
 Downloads (about 300 MB) are cached in a folder of the archive's last day, as a
@@ -78,8 +83,11 @@ COLUMNS = {
 # the pressure (Pa) below that of a sounding's first level within which its
 # levels are counted (about the lowest 3 km), and the fewest of a sounding
 LOW, MIN_LEVELS = 30000, 3
-# the days over which a station's soundings are counted, and the fewest of them
-REPORTING_DAYS, MIN_LAUNCHES = 30, 2
+# the days over which a station's soundings are counted (the fewest that always
+# include a whole calendar month), and the fewest of them
+REPORTING_DAYS, MIN_LAUNCHES = 61, 2
+# the identifiers of the table's stations whose elevations are the Copernicus DEM's
+DEM_ELEVATIONS = pathlib.Path(__file__).parent / "radiosondes_dem_elevations.txt"
 # the concurrent downloads
 WORKERS = 6
 REFERENCE = (
@@ -141,7 +149,10 @@ def read_launches(file: str, directory: pathlib.Path) -> pd.DataFrame:
         )
         launches = parse_launches(archive.read(archive.namelist()[0]).decode("ascii"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        launches.to_csv(path, index=False)
+        # renamed when complete, so that an interrupted run leaves no partial file
+        temporary = path.with_suffix(".part")
+        launches.to_csv(temporary, index=False)
+        temporary.replace(path)
     return pd.read_csv(path, parse_dates=["date"])
 
 
@@ -191,8 +202,11 @@ def get_launching(soundings: pd.DataFrame, stations: pd.DataFrame) -> set[str]:
 
 def build_table(
     soundings: pd.DataFrame, stations: pd.DataFrame, directory: pathlib.Path
-) -> pd.DataFrame:
-    """Builds the table of the network's stations (see `--fit`)."""
+) -> tuple[pd.DataFrame, list[str]]:
+    """
+    Builds the table of the network's stations (see `--fit`), and lists those
+    whose elevations are the DEM's.
+    """
     table = stations.loc[sorted(get_launching(soundings, stations))].copy()
     missing = table.ground.isna()
     print(
@@ -216,7 +230,7 @@ def build_table(
     share = 100 * used.hour.value_counts(normalize=True)
     print(f"  percent of launches by nominal hour: {share.round(1).head(8).to_dict()}")
     columns = ["id", "name", "latitude", "longitude", "ground"]
-    return table.reset_index()[columns]
+    return table.reset_index()[columns], list(table.index[missing[table.index]])
 
 
 def test(
@@ -228,8 +242,8 @@ def test(
     """Tests the siting and membership of the network's table."""
     indexed = table.set_index("id")
     dem = read_dem_elevations(indexed, directory / "dem.json", dep=False)
-    # the DEM gave the elevations that the archive's list does not
-    listed = stations.ground.reindex(indexed.index).notna()
+    # not those that the DEM gave, even if the archive's list has them by now
+    listed = ~indexed.index.isin(DEM_ELEVATIONS.read_text().split())
     errors = (indexed.ground - dem)[listed].dropna()
     print(
         f"  {len(errors)} of {len(table)} stations with an elevation and a DEM; median "
@@ -263,11 +277,13 @@ def main():
     period = format_period(days)
     print(f"  {len(files)} stations in the archive, which ends on {days[-1]}")
     if run.fit:
-        table = build_table(soundings, stations, directory)
+        table, of_dem = build_table(soundings, stations, directory)
         path = TABLES / run.entry.stations.file
         table.to_csv(path, index=False, lineterminator="\n")
+        DEM_ELEVATIONS.write_text("\n".join(of_dem) + "\n", newline="\n")
         print(
-            f"wrote {len(table)} stations to {path}; set the table's as_of to "
+            f"wrote {len(table)} stations to {path}, and the {len(of_dem)} with the "
+            f"DEM's elevations to {DEM_ELEVATIONS}; set the table's as_of to "
             f"{days[-1]}, and the period of its provenance to the same day, in "
             f"{run.entry.id}.yml"
         )

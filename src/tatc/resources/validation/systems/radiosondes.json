@@ -2,19 +2,19 @@
   "entry_id": "radiosondes",
   "configurations": {
     "station": {
-      "digest": "4234389d2971f7500f31fb5bc774c542e047f3759b4196a36c572a6d0353171f",
+      "digest": "e1130cc2b323e552cef00d6f3e5f74b8a98a5b14d19b7dcb75edc0b7853a2e87",
       "standard_version": 3,
       "tatc_version": "3.13.0",
       "source": "validation/catalog/validate_system_radiosondes.py",
       "reference": "the ground elevations of the Copernicus DEM GLO-30, and the stations launching radiosondes in NOAA's Integrated Global Radiosonde Archive",
-      "period": "2026-11-29 to 2026-12-28",
+      "period": "2026-11-01 to 2026-12-31",
       "platforms": [
         "radiosondes"
       ],
       "metrics": [
         {
           "name": "ground_elevation_error_p95",
-          "value": 37.075
+          "value": 38.6883
         },
         {
           "name": "membership_recall",
