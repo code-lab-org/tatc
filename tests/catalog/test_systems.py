@@ -474,6 +474,22 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "radiosondes": (
+        "partial",
+        {
+            "station": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "scan": (
         "partial",
         {
@@ -660,6 +676,7 @@ UNKNOWN_DATUMS = {
     "nexrad",
     "noaa_ground_stations",
     "phenocam",
+    "radiosondes",
 }
 # surface networks whose stations may share a position (see
 # `test_surface_stations_are_distinct`)
