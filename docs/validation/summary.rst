@@ -300,7 +300,7 @@ Coverage Analyses
      - Changes of plane need the published delta-v, within 1 m/s; the plan for Harvey is worth 1,737 with one stage
        (published optimum: 1,736) and 1,869 with eight (published: 1,963); mean gains over the storms in six cases are 3%
        to 8% above those published, each within a standard error. By moves that take time, 200 m/s for each satellite
-       gives a mean gain of 331% in the time in view, given the whole track in advance (not compared with flight data)
+       gives a mean gain of 334% in the time in view, given the whole track in advance (not compared with flight data)
        (:doc:`coverage/ValidateManeuversStorms`)
    * - Gridded statistics (`grid_observations`)
      - SMAP radiometer, one day
